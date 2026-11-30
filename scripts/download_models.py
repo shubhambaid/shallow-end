@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import sys
-import urllib.request
+import subprocess
 from pathlib import Path
 
 from huggingface_hub import snapshot_download
@@ -49,7 +49,9 @@ def fetch_cdn(key: str) -> dict:
     if not dest.exists():
         tmp = dest.with_suffix(".part")
         print(f"downloading {url}", flush=True)
-        urllib.request.urlretrieve(url, tmp)
+        # curl resumes a partial file and aborts a stalled transfer (urlretrieve hung once with no timeout).
+        subprocess.run(["curl", "-L", "--fail", "-C", "-", "--retry", "10", "--retry-all-errors",
+                        "--speed-limit", "100000", "--speed-time", "60", "-o", str(tmp), url], check=True)
         tmp.replace(dest)
     return {"url": url, "file": dest.name, "bytes": dest.stat().st_size, "sha256": sha256(dest)}
 
