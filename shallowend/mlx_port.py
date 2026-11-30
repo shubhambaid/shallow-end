@@ -92,3 +92,24 @@ def mlx_block_states(model, rgb: np.ndarray) -> list[np.ndarray]:
         mx.eval(tokens)
         states.append(np.asarray(tokens.astype(mx.float32)))
     return states
+
+
+def base_precision(size: str) -> str:
+    """Reduced-precision MLX base for compression and video runs: fp16 where the Phase 2 fp16 runs produced finite
+    output on both floor splits (it is about 8x closer to FP32 than bf16), bf16 otherwise (fp16 overflows for L)."""
+    from .provenance import RESULTS
+
+    for ds in ("ibims", "kitti"):
+        f = RESULTS / "phase2-mlx" / f"{ds}-floor__mlx-{size}-gpu-fp16.json"
+        if not f.exists() or json.loads(f.read_text()).get("status", "ok") != "ok":
+            return "bf16"
+    return "fp16"
+
+
+if __name__ == "__main__":
+    import sys
+
+    if len(sys.argv) == 3 and sys.argv[1] == "base":
+        print(base_precision(sys.argv[2]))
+    else:
+        sys.exit("usage: python -m shallowend.mlx_port base SIZE")

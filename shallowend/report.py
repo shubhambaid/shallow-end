@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from collections import defaultdict
 from pathlib import Path
 
@@ -77,14 +78,20 @@ def verdict(lo: float, hi: float, bar: float, higher_is_worse: bool = True) -> s
 def compression_rows(group: str, spread: dict) -> list[dict]:
     rows = []
     for d in load(group, "pair__"):
-        if "-vs-fp16" in d["label"]:
+        if re.search(r"-vs-(fp16|bf16)", d["label"]):
             continue  # the vs-FP16 pairs are reported alongside, below
         size, tag = pair_tag(d["label"])
         ds = d["variant_config"]["dataset"]
         s = d["summary"]
         sp = spread.get((size, ds), {})
+        vc = d["variant_config"]
+        if d.get("status", "ok") != "ok":
+            rows.append({"size": size, "dataset": ds, "backend": vc["backend"], "precision": vc.get("precision"),
+                         "compute_units": vc.get("compute_units"), "recipe": vc.get("recipe"), "n": 0,
+                         "verdict_fidelity": d["status"].replace("_", " "), "git_commit": d["git_commit"][:12]})
+            continue
         a = s["net.absrel_inv"]
-        row = {"size": size, "dataset": ds, "backend": d["variant_config"]["backend"],
+        row = {"size": size, "dataset": ds, "backend": vc["backend"], "precision": vc.get("precision"),
                "compute_units": d["variant_config"].get("compute_units"), "recipe": d["variant_config"].get("recipe"),
                "n": d["n_items"], "absrel_inv": a["mean"], "absrel_inv_lo": a["lo"], "absrel_inv_hi": a["hi"],
                "delta_1.01": s["net.delta_1.01"]["mean"], "edge_f1_vs_ref": s["net.edge_f1_vs_ref"]["mean"],

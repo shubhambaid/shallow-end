@@ -37,6 +37,14 @@ def find_result(rid: str) -> Path:
 def compare(ref: str, var: str, group: str, label: str) -> Path:
     A = json.loads(find_result(ref).read_text())
     B = json.loads(find_result(var).read_text())
+    if B.get("status", "ok") != "ok":
+        name = f"pair__{ref}__vs__{var}"
+        out = RESULTS / group / f"{name}.json"
+        write_result(out, {**stamp(experiment=group, pair=name), "label": label, "reference": ref, "variant": var,
+                           "reference_config": A["config"], "variant_config": B["config"], "n_items": 0,
+                           "status": B["status"], "non_finite": B.get("non_finite"), "summary": {}, "items": []})
+        print(label, "|", B["status"], B.get("non_finite"))
+        return out
     ia = {r["id"]: r for r in A["items"]}
     ib = {r["id"]: r for r in B["items"]}
     ids = [i for i in ia if i in ib]

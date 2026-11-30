@@ -129,11 +129,19 @@ def evaluate(a: argparse.Namespace) -> Path | None:
     pred_dir.mkdir(parents=True, exist_ok=True)
     predictor = make_predictor(a)
     items, seconds = [], []
+    status, non_finite = "ok", None
     for item in datasets.iterate(a.dataset, a.split, a.limit):
         t0 = time.perf_counter()
         inv, f_fov = predictor(item.rgb)
         dt = time.perf_counter() - t0
         seconds.append(dt)
+        if not np.isfinite(inv).all():
+            # e.g. MLX L at plain FP16: activations pass 65504 in the first encoder block. This is a result (the
+            # configuration does not work), recorded as such; metrics on NaN would be meaningless.
+            status = "non_finite_output"
+            non_finite = {"item": item.id, "fraction": float((~np.isfinite(inv)).mean()), "after_items": len(items)}
+            print(f"NON-FINITE OUTPUT on {item.id}: {non_finite['fraction']:.3f} of pixels; stopping, recording", flush=True)
+            break
         pred_file = pred_dir / f"{item.id}.npz"  # Sintel ids are "<scene>/<frame>": one folder per scene
         pred_file.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(pred_file, inverse_depth=inv.astype(np.float32), f_fov=f_fov)
@@ -148,6 +156,8 @@ def evaluate(a: argparse.Namespace) -> Path | None:
         print(f"{len(items):4d} {item.id} {dt:6.2f}s f_fov={f_fov:8.2f} f_gt={item.f_px}"
               + (f" d1={row['gt_focal']['delta1']:.4f}" if "gt_focal" in row else ""), flush=True)
     summary = {}
+    if status != "ok":
+        items = []
     if items and "gt_focal" in items[0]:
         for cond in ("gt_focal", "pred_focal"):
             for k in ("abs_rel", "rmse", "delta1"):
@@ -162,6 +172,8 @@ def evaluate(a: argparse.Namespace) -> Path | None:
                    "input_resolution": list(items and np.load(pred_dir / f"{items[0]['id']}.npz")["inverse_depth"].shape)},
         "dataset_manifest": "results/env/datasets_manifest.json",
         "model_manifest": "results/env/models_manifest.json",
+        "status": status,
+        "non_finite": non_finite,
         "timing_note": "wall time per item including the FOV estimator and host transfers; not a latency benchmark",
         "summary": summary,
         "items": items,

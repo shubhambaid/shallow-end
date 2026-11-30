@@ -21,7 +21,10 @@ for SIZE in S B L H; do
 done
 for SIZE in S B L H; do
   for HW in 480x640 352x1216 436x1024 480x854; do
-    for P in fp32 bf16 fp16; do step python -m shallowend.bench --backend mlx --size $SIZE --hw $HW --device gpu --precision $P; done
+    for P in fp32 bf16 fp16; do
+      # no latency for a precision whose output is not finite (MLX L at FP16 overflows)
+      [ $P = fp16 ] && [ "$(python -m shallowend.mlx_port base $SIZE)" != fp16 ] && continue
+      step python -m shallowend.bench --backend mlx --size $SIZE --hw $HW --device gpu --precision $P; done
   done
 done
 echo "queue_phase2 finished, failed steps: $FAILED"

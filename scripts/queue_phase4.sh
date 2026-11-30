@@ -18,6 +18,7 @@ v() { step python -m shallowend.video "$@"; }
 for SIZE in S B L H; do
   if [ $SIZE = S ] || [ $SIZE = B ]; then SC="$SCENES"; else SC="$HALF"; fi
   SOURCES="clip/fixed_crosswalk clip/walk clip/drive $(for s in $SC; do printf 'sintel/%s ' $s; done)"
+  P=$(python -m shallowend.mlx_port base $SIZE)  # MLX base: fp16, or bf16 where fp16 overflows
   for SRC in $SOURCES; do
     v --source $SRC --size $SIZE --backend torch --device mps --precision fp32 --mode buffered --window 16 --overlap 4
     v --source $SRC --size $SIZE --backend torch --device mps --precision fp32 --mode frame
@@ -27,8 +28,8 @@ for SIZE in S B L H; do
     v --source $SRC --size $SIZE --backend coreml --device gpu --precision fp16 --mode w1
     v --source $SRC --size $SIZE --backend coreml --device gpu --precision fp16 --mode w4
     v --source $SRC --size $SIZE --backend coreml --device ane --precision fp16 --mode w4
-    v --source $SRC --size $SIZE --backend mlx --device gpu --precision fp16 --mode buffered --window 16 --overlap 4
-    v --source $SRC --size $SIZE --backend mlx --device gpu --precision fp16 --mode unbuffered --window 4
+    v --source $SRC --size $SIZE --backend mlx --device gpu --precision $P --mode buffered --window 16 --overlap 4
+    v --source $SRC --size $SIZE --backend mlx --device gpu --precision $P --mode unbuffered --window 4
   done
 done
 echo "queue_phase4 finished, failed steps: $FAILED"

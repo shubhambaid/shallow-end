@@ -2,7 +2,8 @@
 # Phase 3 round 1 (supervised, resumable): compression screening on the floor splits (50 iBims + 50 KITTI).
 #   Core ML: recipes on our FP16 packages, evaluated on CPU_AND_GPU (main recipes also on CPU_AND_NE), compared with
 #            the torch CPU FP32 reference and with the FP16 package on the same compute unit.
-#   MLX:     recipes on an fp16-activation base, compared with the same reference and with MLX fp16.
+#   MLX:     recipes on a reduced-precision base (fp16, or bf16 where fp16 overflows: see mlx_port.base_precision),
+#            compared with the same reference and with the unquantized base.
 #   Sensitivity: the most aggressive standard setting on one component at a time.
 #   Latency: every variant at 480x640, last.
 # Round 2 (mixed recipes, confirmation on the full splits) is chosen from these results.
@@ -33,11 +34,12 @@ cml() {  # size recipe dataset units
 }
 mlx() {  # size recipe dataset
   local s=$1 r=$2 ds=$3 rs; rs=${2//:/-}; rs=${rs//+/_}
-  local var="$3-floor__mlx-$1-gpu-fp16-$rs"
+  local P; P=$(python -m shallowend.mlx_port base $s)
+  local var="$3-floor__mlx-$1-gpu-$P-$rs"
   step python -m shallowend.run_eval --group phase3-mlx --split floor --size $s --dataset $ds --backend mlx \
-    --device gpu --precision fp16 --recipe $r
-  step python -m shallowend.compare "$ds-floor__torch-$s-cpu-fp32" "$var" --group phase3-mlx --label "$s $r: torch CPU FP32 vs MLX fp16+$r"
-  step python -m shallowend.compare "$ds-floor__mlx-$s-gpu-fp16" "$var" --group phase3-mlx --label "$s $r-vs-fp16: MLX fp16 vs MLX fp16+$r"
+    --device gpu --precision $P --recipe $r
+  step python -m shallowend.compare "$ds-floor__torch-$s-cpu-fp32" "$var" --group phase3-mlx --label "$s $r: torch CPU FP32 vs MLX $P+$r"
+  step python -m shallowend.compare "$ds-floor__mlx-$s-gpu-$P" "$var" --group phase3-mlx --label "$s $r-vs-$P: MLX $P vs MLX $P+$r"
 }
 
 for SIZE in S B L H; do
@@ -59,8 +61,9 @@ for SIZE in S B L H; do
     for U in gpu ane; do step python -m shallowend.bench --backend coreml --size $SIZE --hw 480x640 --compute-units $U \
       --recipe $R --group phase3-bench; done
   done
+  P=$(python -m shallowend.mlx_port base $SIZE)
   for R in $MLX_MAIN; do step python -m shallowend.bench --backend mlx --size $SIZE --hw 480x640 --device gpu \
-    --precision fp16 --recipe $R --group phase3-bench; done
+    --precision $P --recipe $R --group phase3-bench; done
 done
 echo "queue_phase3 finished, failed steps: $FAILED"
 exit $FAILED
