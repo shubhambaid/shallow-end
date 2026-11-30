@@ -22,7 +22,7 @@ sync_code() {
     "$HERE/" "$REMOTE:$ROOT/repo/"
   # Results are produced against this commit; uncommitted changes to code are flagged.
   local rev; rev="$(git -C "$HERE" rev-parse --verify -q HEAD || echo uncommitted)"
-  git -C "$HERE" diff --quiet HEAD -- shallowend configs scripts pyproject.toml 2>/dev/null || rev="$rev-dirty"
+  [ -z "$(git -C "$HERE" status --porcelain -- shallowend configs scripts pyproject.toml uv.lock)" ] || rev="$rev-dirty"
   ssh "$REMOTE" "echo $rev > $ROOT/repo/REVISION; mkdir -p $ROOT/repo/results"
 }
 
