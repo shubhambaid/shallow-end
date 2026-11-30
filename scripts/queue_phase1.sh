@@ -12,6 +12,9 @@ ROOT=${SHALLOWEND_ROOT:-$HOME/shallowend}
 export PATH=/opt/homebrew/bin:$PATH
 FAILED=0
 step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
+# macOS /bin/bash is 3.2: some errors (e.g. unbound variables) end the script with status 0. Only reaching the
+# last line counts as finished; anything else exits 3 so the supervisor retries.
+COMPLETED=0; trap '[ $COMPLETED = 1 ] || exit 3' EXIT
 # Phase 0 finished, or gave up after retries on a deterministic failure (its results so far are still usable).
 until [ -f "$ROOT/jobs/q_phase0/done" ] || [ -f "$ROOT/jobs/q_phase0/gave_up" ]; do sleep 60; done
 for i in $(seq 1 180); do
@@ -65,4 +68,5 @@ for SIZE in S B L H; do
   done
 done
 echo "queue_phase1 finished, failed steps: $FAILED"
+COMPLETED=1
 exit $FAILED  # non-zero: the supervisor retries (finished steps are skipped)

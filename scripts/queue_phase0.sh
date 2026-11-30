@@ -9,6 +9,9 @@ ROOT=${SHALLOWEND_ROOT:-$HOME/shallowend}
 export PATH=/opt/homebrew/bin:$PATH
 FAILED=0
 step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
+# macOS /bin/bash is 3.2: some errors (e.g. unbound variables) end the script with status 0. Only reaching the
+# last line counts as finished; anything else exits 3 so the supervisor retries.
+COMPLETED=0; trap '[ $COMPLETED = 1 ] || exit 3' EXIT
 until [ -f "$ROOT/data/kitti_val_selection/.extracted" ]; do sleep 30; done
 python -m shallowend.datasets
 python -m shallowend.datasets --check || { echo "DATA CHECK FAILED"; exit 2; }
@@ -23,4 +26,5 @@ for SIZE in S B L H; do
   fi
 done
 echo "queue_phase0 finished, failed steps: $FAILED"
+COMPLETED=1
 exit $FAILED  # non-zero: the supervisor retries (finished steps are skipped)

@@ -12,6 +12,9 @@ ROOT=${SHALLOWEND_ROOT:-$HOME/shallowend}
 export PATH=/opt/homebrew/bin:$PATH
 FAILED=0
 step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
+# macOS /bin/bash is 3.2: some errors (e.g. unbound variables) end the script with status 0. Only reaching the
+# last line counts as finished; anything else exits 3 so the supervisor retries.
+COMPLETED=0; trap '[ $COMPLETED = 1 ] || exit 3' EXIT
 until [ -f "$ROOT/jobs/q_phase2/done" ] || [ -f "$ROOT/jobs/q_phase2/gave_up" ]; do sleep 60; done
 python -m shallowend.datasets --check || { echo "DATA CHECK FAILED"; exit 2; }
 python -c "import sklearn" || { echo "scikit-learn missing (k-means palettization)"; exit 2; }
@@ -21,7 +24,7 @@ CML_SENS="pal4:within pal4:cross pal4:patch pal4:reassemble pal4:decoder pal4:he
 CML_H="lin8:all lin4b32:all pal6g16:all pal4g16:all pal4g16:within pal4g16:cross pal4g16:dec"
 MLX_MAIN="w8g64:enc w8g32:enc w6g64:enc w6g32:enc w5g32:enc w4g64:enc w4g32:enc w4g32mx:enc w8g64:all w4g32:all"
 MLX_SENS="w4g32:within w4g32:cross w4g32:fov"
-declare -A HW=([ibims]=480x640 [kitti]=352x1216)
+hw_for() { case $1 in ibims) echo 480x640 ;; kitti) echo 352x1216 ;; esac; }  # no associative arrays in bash 3.2
 
 cml() {  # size recipe dataset units
   local s=$1 r=$2 ds=$3 u=$4 rs; rs=${2//:/-}; rs=${rs//+/_}
@@ -47,7 +50,7 @@ for SIZE in S B L H; do
   [ $SIZE = S ] || [ $SIZE = B ] && RECIPES="$RECIPES w8a8:all"
   for DS in ibims kitti; do
     for R in $RECIPES; do
-      step python -m shallowend.coreml_quant $SIZE ${HW[$DS]} $R
+      step python -m shallowend.coreml_quant $SIZE $(hw_for $DS) $R
       cml $SIZE $R $DS gpu
     done
     for R in lin8:all pal6g16:all pal4g16:all lin4b32:all; do cml $SIZE $R $DS ane; done
@@ -66,4 +69,5 @@ for SIZE in S B L H; do
     --precision $P --recipe $R --group phase3-bench; done
 done
 echo "queue_phase3 finished, failed steps: $FAILED"
+COMPLETED=1
 exit $FAILED
