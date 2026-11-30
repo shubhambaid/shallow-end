@@ -60,3 +60,12 @@ def test_jitter_zero_for_consistent_video():
     masks = [np.ones_like(gt, dtype=bool) for _ in range(2)]
     j, n = metrics.jitter_pairs(res, flows, masks)
     assert j == 0 and n > 0
+
+
+def test_edge_f1_pooled_is_one_for_identical_and_drops_with_noise():
+    d = _scene(11)
+    assert metrics.edge_f1_pooled(d, d) == 1.0
+    assert metrics.si_boundary_f1(d, d) <= 1.0  # the paper metric need not reach 1 for identical maps
+    noisy = d * np.exp(np.random.default_rng(1).normal(0, 0.05, d.shape))
+    assert metrics.edge_f1_pooled(noisy, d) < 1.0
+    assert metrics.fidelity(1 / d, 1 / d)["edge_f1_vs_ref"] == 1.0

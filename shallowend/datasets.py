@@ -16,7 +16,7 @@ from PIL import Image
 
 ROOT = Path(os.environ.get("SHALLOWEND_ROOT", Path.home() / "shallowend"))
 DATA = ROOT / "data"
-SPLITS = Path(__file__).resolve().parents[1] / "configs/splits"
+SPLITS = Path(os.environ.get("SHALLOWEND_SHARED", Path(__file__).resolve().parents[1])) / "configs/splits"
 
 KITTI_MAX_DEPTH = 80.0  # standard KITTI evaluation cap
 
@@ -73,9 +73,71 @@ def ibims_item(item_id: str) -> Item:
     return Item(item_id, np.ascontiguousarray(d["rgb"]), depth, valid, float(d["calib"][0, 0]))
 
 
+# ---------------------------------------------------------------- MPI Sintel (1024x436, dense depth, flow, occlusions)
+# Metrics only: the Sintel license forbids making the data available to third parties.
+
+SINTEL_TAG = 202021.25
+SINTEL_MAX_DEPTH = 1000.0  # sky and far background carry huge synthetic depths; excluded from GT metrics
+SINTEL_PASS = "final"  # motion blur, defocus and atmospherics: closer to real footage than "clean"
+
+
+def _sintel_depth_root() -> Path:
+    return DATA / "sintel_depth/training"
+
+
+def _sintel_complete_root() -> Path:
+    return DATA / "sintel_complete/training"
+
+
+def _read_tagged(path: Path, channels: int, dtype=np.float32) -> np.ndarray:
+    with path.open("rb") as f:
+        tag = np.fromfile(f, np.float32, 1)[0]
+        if abs(tag - SINTEL_TAG) > 1e-3:
+            raise ValueError(f"bad Sintel tag in {path}")
+        w, h = np.fromfile(f, np.int32, 2)
+        data = np.fromfile(f, dtype, int(w) * int(h) * channels)
+    return data.reshape(int(h), int(w), channels) if channels > 1 else data.reshape(int(h), int(w))
+
+
+def sintel_cam(path: Path) -> np.ndarray:
+    with path.open("rb") as f:
+        tag = np.fromfile(f, np.float32, 1)[0]
+        if abs(tag - SINTEL_TAG) > 1e-3:
+            raise ValueError(f"bad Sintel tag in {path}")
+        return np.fromfile(f, np.float64, 9).reshape(3, 3)
+
+
+def sintel_scenes() -> list[str]:
+    return sorted(p.name for p in (_sintel_depth_root() / "depth").iterdir() if p.is_dir())
+
+
+def sintel_ids() -> list[str]:
+    return [f"{s}/{p.stem}" for s in sintel_scenes() for p in sorted((_sintel_depth_root() / "depth" / s).glob("*.dpt"))]
+
+
+def sintel_item(item_id: str) -> Item:
+    scene, frame = item_id.split("/")
+    depth = _read_tagged(_sintel_depth_root() / "depth" / scene / f"{frame}.dpt", 1)
+    K = sintel_cam(_sintel_depth_root() / "camdata_left" / scene / f"{frame}.cam")
+    rgb = np.asarray(Image.open(_sintel_complete_root() / SINTEL_PASS / scene / f"{frame}.png").convert("RGB"))
+    valid = np.isfinite(depth) & (depth > 1e-3) & (depth < SINTEL_MAX_DEPTH)
+    return Item(item_id, rgb, depth.astype(np.float32), valid, float(K[0, 0]))
+
+
+def sintel_flow(item_id: str) -> tuple[np.ndarray, np.ndarray] | None:
+    """Forward flow from this frame to the next and the occlusion mask (True = occluded); None on a scene's last frame."""
+    scene, frame = item_id.split("/")
+    root = _sintel_complete_root()
+    flo = root / "flow" / scene / f"{frame}.flo"
+    if not flo.exists():
+        return None
+    occ = np.asarray(Image.open(root / "occlusions" / scene / f"{frame}.png")) > 127
+    return _read_tagged(flo, 2), occ
+
+
 # ---------------------------------------------------------------- registry and splits
 
-LOADERS = {"kitti": (kitti_ids, kitti_item), "ibims": (ibims_ids, ibims_item)}
+LOADERS = {"kitti": (kitti_ids, kitti_item), "ibims": (ibims_ids, ibims_item), "sintel": (sintel_ids, sintel_item)}
 
 
 def split_ids(dataset: str, split: str) -> list[str]:
@@ -98,6 +160,12 @@ def make_splits() -> None:
         (SPLITS / "ibims_eval.txt").write_text("\n".join(ib) + "\n")
         (SPLITS / "ibims_floor.txt").write_text("\n".join(ib[::2]) + "\n")
         print("ibims", len(ib))
+    if (_sintel_depth_root() / "depth").exists() and _sintel_complete_root().exists():
+        # Single-image setting as in the paper: every frame of every scene (scenes have up to 50 frames).
+        si = sintel_ids()
+        (SPLITS / "sintel_eval.txt").write_text("\n".join(si) + "\n")
+        (SPLITS / "sintel_floor.txt").write_text("\n".join(si[::20]) + "\n")
+        print("sintel", len(si), "scenes", len(sintel_scenes()))
     if not _kitti_dir().exists():
         return
     ids = kitti_ids()

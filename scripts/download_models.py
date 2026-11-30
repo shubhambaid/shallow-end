@@ -20,7 +20,7 @@ REPO = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("SHALLOWEND_ROOT", Path.home() / "shallowend"))
 CFG = json.loads((REPO / "configs/models.json").read_text())
 CDN_DIR = ROOT / "torch" / "hub" / "checkpoints"  # where depth_pro_2.resolve_checkpoint looks (TORCH_HOME)
-MANIFEST = REPO / "results/env/models_manifest.json"
+MANIFEST = Path(os.environ.get("SHALLOWEND_SHARED", REPO)) / "results/env/models_manifest.json"
 
 
 def sha256(path: Path) -> str:

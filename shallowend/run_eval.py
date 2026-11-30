@@ -19,7 +19,7 @@ import numpy as np
 
 from . import datasets, metrics
 from .models import ROOT
-from .provenance import stamp, write_result
+from .provenance import RESULTS, stamp, write_result
 from .stats import bootstrap_mean
 
 REPO = Path(__file__).resolve().parents[1]
@@ -106,9 +106,9 @@ def make_predictor(a: argparse.Namespace):
 
 def evaluate(a: argparse.Namespace) -> Path | None:
     rid = run_id(a)
-    out = REPO / "results" / a.group / f"{rid}.json"
+    out = RESULTS / a.group / f"{rid}.json"
     if out.exists() and not a.force:
-        print("skip", out.relative_to(REPO))
+        print("skip", out.relative_to(RESULTS.parent))
         return None
     pred_dir = PREDS / rid
     pred_dir.mkdir(parents=True, exist_ok=True)
@@ -149,7 +149,7 @@ def evaluate(a: argparse.Namespace) -> Path | None:
         "items": items,
     }
     write_result(out, payload)
-    print("wrote", out.relative_to(REPO), {k: round(v["mean"], 4) for k, v in summary.items()})
+    print("wrote", out.relative_to(RESULTS.parent), {k: round(v["mean"], 4) for k, v in summary.items()})
     del predictor
     gc.collect()
     return out

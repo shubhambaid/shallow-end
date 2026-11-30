@@ -26,10 +26,10 @@ from huggingface_hub import hf_hub_download
 from safetensors.torch import load_file
 
 from .models import OFFICIAL_REPO, ROOT, SIZES, load_torch
-from .provenance import stamp, write_result
+from .provenance import RESULTS, stamp, write_result
 
 REPO = Path(__file__).resolve().parents[1]
-OUT = REPO / "results/phase0-reference"
+OUT = RESULTS / "phase0-reference"
 WORK = ROOT / "work/reference"
 CFG = json.loads((REPO / "configs/models.json").read_text())
 

@@ -16,19 +16,19 @@ import numpy as np
 
 from . import metrics
 from .models import ROOT
-from .provenance import stamp, write_result
+from .provenance import RESULTS, stamp, write_result
 from .stats import bootstrap_mean, paired_diff
 
 REPO = Path(__file__).resolve().parents[1]
 PREDS = ROOT / "work/preds"
-FIDELITY_KEYS = ("absrel_inv", "rel_inv_median", "rel_inv_p95", "delta_1.01", "delta_1.05", "boundary_f1_vs_ref",
+FIDELITY_KEYS = ("absrel_inv", "rel_inv_median", "rel_inv_p95", "delta_1.01", "delta_1.05", "edge_f1_vs_ref",
                  "sky_flip_fraction")
 GT_KEYS = (("gt_focal", "abs_rel"), ("gt_focal", "delta1"), ("pred_focal", "abs_rel"), ("pred_focal", "delta1"),
            ("aligned", "affine_abs_rel"), ("aligned", "affine_delta1"))
 
 
 def find_result(rid: str) -> Path:
-    hits = list((REPO / "results").rglob(f"{rid}.json"))
+    hits = list(RESULTS.rglob(f"{rid}.json"))
     if len(hits) != 1:
         raise FileNotFoundError(f"{rid}: {len(hits)} result files")
     return hits[0]
@@ -61,13 +61,13 @@ def compare(ref: str, var: str, group: str, label: str) -> Path:
         if cond in ia[ids[0]]:
             summary[f"paired.{cond}.{k}"] = paired_diff([ib[i][cond][k] for i in ids], [ia[i][cond][k] for i in ids])
     name = f"pair__{ref}__vs__{var}"
-    out = REPO / "results" / group / f"{name}.json"
+    out = RESULTS / group / f"{name}.json"
     payload = {**stamp(experiment=group, pair=name), "label": label, "reference": ref, "variant": var,
                "reference_config": A["config"], "variant_config": B["config"], "n_items": len(ids),
                "summary": summary, "items": rows}
     write_result(out, payload)
     print(label, "|", {k: (round(v["mean"], 6) if isinstance(v, dict) and "mean" in v else v)
-                       for k, v in summary.items() if k.startswith(("net.absrel", "net.delta_1.01", "net.boundary",
+                       for k, v in summary.items() if k.startswith(("net.absrel", "net.delta_1.01", "net.edge",
                                                                     "with_fov.focal", "paired.gt_focal.delta1",
                                                                     "net.bitwise"))})
     return out

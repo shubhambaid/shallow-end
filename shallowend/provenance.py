@@ -12,6 +12,10 @@ from pathlib import Path
 from typing import Any
 
 REPO = Path(__file__).resolve().parents[1]
+# Code and configs are read from REPO (an immutable snapshot on the Mac); results and generated splits go to the
+# shared checkout, so a queue keeps one commit stamp even when newer code is synced while it runs.
+SHARED = Path(os.environ.get("SHALLOWEND_SHARED", REPO))
+RESULTS = SHARED / "results"
 PACKAGES = (
     "torch", "torchvision", "coremltools", "timm", "depth_pro_2", "mlx", "mlx-vlm", "mlx-metal",
     "numpy", "safetensors", "huggingface-hub", "av", "pillow",

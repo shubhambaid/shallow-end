@@ -16,7 +16,7 @@ import time
 from pathlib import Path
 
 from .models import OFFICIAL_REPO, ROOT, SIZES
-from .provenance import stamp, write_result
+from .provenance import RESULTS, stamp, write_result
 
 REPO = Path(__file__).resolve().parents[1]
 COREML_DIR = ROOT / "models/coreml"
@@ -46,7 +46,7 @@ def export(size: str, height: int, width: int, window: int = 1) -> Path:
 
     meta = dict(ct.models.MLModel(str(dest), skip_model_load=True).user_defined_metadata)
     size_bytes = sum(f.stat().st_size for f in dest.rglob("*") if f.is_file())
-    write_result(REPO / "results/phase1-coreml-export" / f"{dest.stem}.json",
+    write_result(RESULTS / "phase1-coreml-export" / f"{dest.stem}.json",
                  {**stamp(experiment="coreml-export", size=size, height=height, width=width, window=window),
                   "exporter": "ml-depth-pro-2 demo/export (unmodified, pinned commit)", "package": dest.name,
                   "package_bytes": size_bytes, "export_seconds": secs, "metadata": meta})

@@ -18,7 +18,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 ROOT = Path(os.environ.get("SHALLOWEND_ROOT", Path.home() / "shallowend"))
 CFG = json.loads((REPO / "configs/datasets.json").read_text())
-MANIFEST = REPO / "results/env/datasets_manifest.json"
+MANIFEST = Path(os.environ.get("SHALLOWEND_SHARED", REPO)) / "results/env/datasets_manifest.json"
 
 
 def sha256(path: Path) -> str:

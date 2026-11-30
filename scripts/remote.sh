@@ -33,9 +33,12 @@ case "$cmd" in
     name="$1"; shift; [[ "${1:-}" == "--" ]] && shift
     sync_code
     q=$(printf '%q ' "$@")
-    ssh "$REMOTE" "$ENV cd \$SHALLOWEND_ROOT/repo && \
-      tmux new-session -d -s $name \"$ENV cd \$SHALLOWEND_ROOT/repo && { echo START \\\$(date -u +%FT%TZ) rev \\\$(cat REVISION); $q; echo EXIT=\\\$? \\\$(date -u +%FT%TZ); } >> \$SHALLOWEND_ROOT/logs/$name.log 2>&1\" && \
-      echo started tmux session $name, log: ~/$ROOT/logs/$name.log"
+    # The job runs from an immutable snapshot of the code (snap/NAME, own REVISION), so later syncs cannot change
+    # the code or the commit stamp of a running queue. Results and generated splits go to the shared repo/.
+    snap="\$SHALLOWEND_ROOT/snap/$name"
+    ssh "$REMOTE" "$ENV tmux has-session -t $name 2>/dev/null && { echo session $name is still running; exit 1; }; rm -rf $snap && mkdir -p $snap && rsync -a --exclude results/ \$SHALLOWEND_ROOT/repo/ $snap/ && \
+      tmux new-session -d -s $name \"$ENV export SHALLOWEND_SHARED=\$SHALLOWEND_ROOT/repo; cd $snap && { echo START \\\$(date -u +%FT%TZ) rev \\\$(cat REVISION); $q; echo EXIT=\\\$? \\\$(date -u +%FT%TZ); } >> \$SHALLOWEND_ROOT/logs/$name.log 2>&1\" && \
+      echo started tmux session $name in snapshot, log: ~/$ROOT/logs/$name.log"
     ;;
   sh) ssh "$REMOTE" "$ENV cd \$SHALLOWEND_ROOT/repo 2>/dev/null || cd \$SHALLOWEND_ROOT; $*" ;;
   tail) ssh "$REMOTE" "tail -n ${2:-30} $ROOT/logs/$1.log" ;;

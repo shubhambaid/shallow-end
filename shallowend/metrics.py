@@ -110,6 +110,24 @@ def si_boundary_f1(pred_depth: np.ndarray, target_depth: np.ndarray, t_min=1.05,
     return float(sum(w * boundary_f1_at(pi, ti, t) for t, w in zip(thresholds, weights)))
 
 
+def edge_f1_pooled(pred_depth: np.ndarray, ref_depth: np.ndarray, t_min=1.05, t_max=1.25, n=10) -> float:
+    """Edge agreement for fidelity: the same occluding-contour edges as si_boundary_f1, but true positives,
+    predicted and reference edges are pooled over the 4 directions and 10 thresholds before computing F1.
+    Identical maps give exactly 1.0 (si_boundary_f1 does not: a direction or threshold with no edges contributes
+    zero recall), so this is the edge metric for variant-vs-reference comparisons."""
+    pi = 1.0 / np.clip(pred_depth, 1e-6, None)
+    ri = 1.0 / np.clip(ref_depth, 1e-6, None)
+    tp = npred = nref = 0
+    for t in np.linspace(t_min, t_max, n):
+        for p, r in zip(_fgbg(pi, t), _fgbg(ri, t)):
+            tp += np.count_nonzero(p & r)
+            npred += np.count_nonzero(p)
+            nref += np.count_nonzero(r)
+    if npred == 0 and nref == 0:
+        return 1.0
+    return float(2 * tp / max(npred + nref, 1))
+
+
 # ---------------------------------------------------------------- fidelity vs a reference prediction
 
 
@@ -132,7 +150,7 @@ def fidelity(inv: np.ndarray, inv_ref: np.ndarray, f_px: float | None = None, f_
         "delta_1.05": float(np.mean(ratio < 1.05)),
         "delta_1.25": float(np.mean(ratio < 1.25)),
         "max_abs_inv": float(np.abs(a[m] - b[m]).max()),
-        "boundary_f1_vs_ref": si_boundary_f1(1.0 / np.maximum(a, EPS), 1.0 / np.maximum(b, EPS)),
+        "edge_f1_vs_ref": edge_f1_pooled(1.0 / np.maximum(a, EPS), 1.0 / np.maximum(b, EPS)),
         "sky_flip_fraction": float(np.mean((inv <= 0) != (inv_ref <= 0))),
         "bitwise_equal": bool(np.array_equal(inv, inv_ref)),
     }
