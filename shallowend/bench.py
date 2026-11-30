@@ -168,8 +168,10 @@ def build(a):
 
 
 def run(a) -> None:
+    from .run_eval import safe_recipe
+
     rid = "-".join(x for x in [a.backend, a.size, f"{a.height}x{a.width}", a.device, a.precision,
-                               a.compute_units, a.recipe, a.tag] if x)
+                               a.compute_units, a.recipe and safe_recipe(a.recipe), a.tag] if x)
     out = RESULTS / a.group / f"{rid}.json"
     if out.exists():
         print("skip", out.name)

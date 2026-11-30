@@ -26,12 +26,17 @@ REPO = Path(__file__).resolve().parents[1]
 PREDS = ROOT / "work/preds"
 
 
+def safe_recipe(recipe: str) -> str:
+    """Recipes appear in result file names, which must be portable: ':' -> '-', '+' -> '_'."""
+    return recipe.replace(":", "-").replace("+", "_")
+
+
 def run_id(a: argparse.Namespace) -> str:
     parts = [a.backend, a.size, a.device, a.precision]  # coreml: device "coreml", precision "fp16"
     if a.compute_units:
         parts.append(a.compute_units)
     if a.recipe:
-        parts.append(a.recipe)
+        parts.append(safe_recipe(a.recipe))
     if a.tag:
         parts.append(a.tag)
     return f"{a.dataset}-{a.split}__" + "-".join(parts)
