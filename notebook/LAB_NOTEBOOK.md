@@ -167,3 +167,10 @@ mlx-vlm focal-head bug upstream with a standalone reproduction (Apple's example 
 github.com/Neywa-Labs/mlx-vlm/issues/2858. A sync had restored host temp paths in three reference results after the
 local scrub; `sync_results.sh` now scrubs after every pull and the Mac copy is scrubbed too. GitHub Pages: workflow
 committed; enabling Pages in the repo settings was refused by the session's permission check and is left to Shubham.
+
+**2026-11-30, overnight.** Phase 0 complete (all four sizes, both datasets, no failed steps); the MPS FP32 reference
+matches CPU FP32 for L and H+ too (0.5 to 1.4e-6), so the Phase 1 reference choice holds for every size. Core ML
+CPU_ONLY drifts about 2% on KITTI at every size; L on the Neural Engine sits higher (0.41 to 0.45%) than S, B, H+
+there. Phase 1 bug: Sintel ids contain a slash, so the per-scene prediction folder was never created and every
+Sintel eval failed (FileNotFoundError); fixed and Phase 1 re-registered (finished results are skipped). Site
+redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed by his push of `008052f`.
