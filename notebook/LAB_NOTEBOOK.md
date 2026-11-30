@@ -91,3 +91,14 @@ edge F1 that is exactly 1 for identical maps.
 
 **Running overnight** (`q_phase0`, snapshot `b638d46`, about 5 to 6 h): floors for S, B, L, H+ on iBims and KITTI
 (Core ML exports at 480x640 and 352x1216 for every size), CDN vs HF weight check, H+ reference example.
+
+**Incident (2026-11-30 20:31 local).** Restarting a stalled H+ download with `pkill -f download_models.py` killed
+the whole tmux server on goosemini: the server process keeps the command line of the first session it was started
+with (the original `dl_models` job), so the pattern matched it. All jobs were resumable and were relaunched from
+snapshot `0a5c8b6`; no results were lost (the queue had not started a config yet). Rule: stop jobs with
+`tmux kill-session -t NAME` only, never `pkill -f`. The H+ CDN file finished (resumable curl with a stall timeout
+replaced `urlretrieve`, which had hung with no timeout).
+
+**Published.** github.com/shubhambaid/shallow-end, public, from commit `f3492b3`. History was not rewritten: result
+files record the commits that produced them. Older commits contain the Mac's tailnet address and macOS temp paths
+in CLI output; both were removed from the current tree (`.remote` file, `scrub()` in `write_result`).
