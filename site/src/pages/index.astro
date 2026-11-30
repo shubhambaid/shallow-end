@@ -34,6 +34,25 @@ const floorCols = [["size", "Size"], ["dataset", "Data"], ["pair", "Pair"], ["de
   ["bitwise_equal_fraction", "Bitwise", 2], ["net.absrel_inv", "AbsRel_inv", 6], ["net.delta_1.01", "δ<1.01", 4],
   ["net.edge_f1_vs_ref", "Edge F1", 4], ["paired.gt_focal.delta1", "Δ δ1 (GT f)", 4]];
 const clipsCredit = Object.entries(site.clips ?? {});
+// Phase 1: full-precision paths against ground truth.
+const ev = S.phase1_eval ?? [];
+const evKey = (r) => `${r.size}|${r.dataset}`;
+const groups = Object.values(Object.groupBy ? Object.groupBy(ev, evKey) : ev.reduce((a, r) => ((a[evKey(r)] ??= []).push(r), a), {}));
+const d1 = (r) => r["gt_focal.delta1"];
+// Largest delta1 gap between paths for the same size and data, Core ML CPU left out (it is the known outlier).
+const pathGap = groups.length ? Math.max(...groups.map((g) => { const v = g.filter((r) => r.compute_units !== "cpu").map(d1); return Math.max(...v) - Math.min(...v); })) : null;
+const refOf = (z, ds) => ev.find((r) => r.size === z && r.dataset === ds && r.backend === "torch" && r.precision === "fp32");
+const cpuDrops = ev.filter((r) => r.compute_units === "cpu" && r.dataset === "kitti" && refOf(r.size, "kitti"))
+  .map((r) => ({ size: r.size, drop: d1(refOf(r.size, "kitti")) - d1(r) }));
+const sizeGapOf = (ds) => { const s = refOf("S", ds), big = ["H", "L"].map((z) => refOf(z, ds)).find(Boolean);
+  return s && big ? { big: big.size === "H" ? "H+" : big.size, gap: d1(big) - d1(s), s: d1(s), b: d1(big) } : null; };
+const focalErr = Object.fromEntries(["ibims", "kitti", "sintel"].map((ds) => [ds, refOf("S", ds)?.focal_rel_err]));
+const evCols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], ["precision", "Precision"], ["compute_units", "Units"],
+  ["n", "n"], ["gt_focal.delta1", "δ1 (true f)", 4], ["gt_focal.abs_rel", "AbsRel (true f)", 4], ["pred_focal.delta1", "δ1 (pred f)", 4],
+  ["aligned.affine_delta1", "δ1 (affine)", 4], ["focal_rel_err", "Focal err", 4]];
+const bench = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640");
+const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"], ["precision", "Precision"], ["compute_units", "Units"],
+  ["median_ms", "Median ms", 1], ["p90_ms", "p90 ms", 1], ["load_seconds", "Load s", 1], ["peak_footprint_bytes", "Peak bytes"]];
 ---
 <html lang="en">
 <head>
@@ -104,7 +123,27 @@ const clipsCredit = Object.entries(site.clips ?? {});
   )}
 
   <h2 id="backends"><span class="num">3</span>Backends at full precision</h2>
-  <p class="pending">Accuracy against ground truth, latency and peak memory for every size on PyTorch, Core ML (each compute unit) and MLX. Running.</p>
+  {ev.length === 0 ? (
+    <p class="pending">Accuracy against ground truth, latency and peak memory for every size on PyTorch, Core ML (each compute unit) and MLX. Running.</p>
+  ) : (
+    <>
+      <p>Each size on each full-precision path, scored against ground truth on the full evaluation sets. δ1 is the share of pixels
+        whose depth is within 25% of the truth, using the true focal length so that only the depth network is being judged.</p>
+      <Chart name="accuracy" title="Accuracy by size and path"
+        caption="Ring: PyTorch FP32 on the GPU. Dots: the other full-precision paths. Apart from Core ML on the CPU, the paths of one size sit on top of each other; the sizes do not."
+        rows={ev} columns={evCols} wide />
+      <div class="finding">
+        <p><strong>The path barely matters; the size does.</strong> For a given size and dataset, every path except Core ML on the CPU lands
+          within {pathGap === null ? "n/a" : (100 * pathGap).toFixed(2)} points of δ1 of the others.
+          {["ibims", "kitti"].map((ds) => sizeGapOf(ds)).filter(Boolean).length > 0 && <> Going from S to the largest size moves δ1 by {["ibims", "kitti"].map((ds) => [ds, sizeGapOf(ds)]).filter(([, g]) => g).map(([ds, g]) => `${(100 * g.gap).toFixed(1)} points on ${ds === "ibims" ? "iBims-1" : "KITTI"} (${g.s.toFixed(3)} to ${g.b.toFixed(3)}, ${g.big})`).join(" and ")}.</>}</p>
+        {cpuDrops.length > 0 && <p><strong>Core ML on the CPU shows up against ground truth too.</strong> On KITTI it loses {cpuDrops.map((c) => `${(100 * c.drop).toFixed(1)} points of δ1 at ${c.size}`).join(" and ")}, the floor's 2% drift turning into real errors.</p>}
+        {focalErr.ibims && <p><strong>The focal estimator is shared by every size</strong>, so its error is the same for all of them: {(100 * focalErr.ibims).toFixed(1)}% mean on iBims-1{focalErr.kitti ? `, ${(100 * focalErr.kitti).toFixed(1)}% on KITTI` : ""}{focalErr.sintel ? `, ${(100 * focalErr.sintel).toFixed(0)}% on Sintel` : ""}. With the predicted focal length instead of the true one, depth is off by the same factor, which costs more δ1 than any backend choice.</p>}
+      </div>
+      <Chart name="latency" title="Latency by size and path"
+        caption="Median of timed runs at 640x480 on the M4 Pro, after warm-up, on a quiet machine. Hover a dot for p90 and peak memory."
+        rows={bench} columns={benchCols} wide />
+    </>
+  )}
 
   <h2 id="quantization"><span class="num">4</span>How far compression goes</h2>
   <Chart name="pareto" title="Compression against fidelity"

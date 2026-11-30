@@ -13,7 +13,54 @@ const sizeColor = () => ({ domain: SIZES, range: [css("--series-1"), css("--seri
   tickFormat: (s) => (s === "H" ? "H+" : s) });
 const S = site.summary ?? {};
 
+// Full-precision deployment paths (Phase 1). The FP32 PyTorch reference is drawn as a ring, the rest as dots.
+const PATHS = ["PyTorch GPU FP32", "PyTorch GPU bf16", "Core ML GPU", "Core ML Neural Engine", "Core ML CPU"];
+const pathOf = (r) => r.backend === "torch"
+  ? `PyTorch ${r.device === "cpu" ? "CPU" : "GPU"} ${r.precision === "fp32" ? "FP32" : r.precision}`
+  : ({ gpu: "Core ML GPU", ane: "Core ML Neural Engine", cpu: "Core ML CPU", all: "Core ML all units" })[r.compute_units] ?? r.compute_units;
+const pathColor = (domain) => ({ domain, legend: true,
+  range: domain.map((p) => ({ "PyTorch GPU FP32": css("--text"), "PyTorch GPU bf16": css("--series-4"), "Core ML GPU": css("--series-1"),
+    "Core ML Neural Engine": css("--series-3"), "Core ML CPU": css("--series-2"), "PyTorch CPU FP32": css("--text-2"),
+    "Core ML all units": css("--accent") })[p]) });
+const DS_NAME = { ibims: "iBims-1 (indoor, 100 images)", kitti: "KITTI (outdoor, 200 frames)", sintel: "Sintel (synthetic, 1064 frames)" };
+const sizeLabel = (s) => (s === "H" ? "H+" : s);
+
 const renderers = {
+  accuracy(el) {
+    const rows = (S.phase1_eval ?? []).filter((r) => r["gt_focal.delta1"] > 0);
+    if (!rows.length) return null;
+    const wrap = document.createElement("div");
+    let first = true;
+    for (const ds of ["ibims", "kitti", "sintel"]) {
+      const d = rows.filter((r) => r.dataset === ds).map((r) => ({ ...r, path: pathOf(r), sz: sizeLabel(r.size) }));
+      if (!d.length) continue;
+      const h = document.createElement("h3");
+      h.textContent = DS_NAME[ds];
+      wrap.append(h, Plot.plot({ ...base(el, 0.22), height: 170, marginLeft: 40,
+        x: { label: "δ1 with the true focal length (higher is better)", grid: true },
+        y: { label: null, domain: ["S", "B", "L", "H+"].filter((s) => d.some((r) => r.sz === s)) },
+        color: { ...pathColor(PATHS.filter((p) => rows.some((r) => pathOf(r) === p))), legend: first },
+        marks: [Plot.ruleY(d, Plot.groupY({ x1: "min", x2: "max" }, { y: "sz", x: "gt_focal.delta1", stroke: css("--border") })),
+                Plot.dot(d.filter((r) => r.path !== "PyTorch GPU FP32"), { x: "gt_focal.delta1", y: "sz", fill: "path", r: 3.5, fillOpacity: 0.85, tip: true,
+                  channels: { path: "path", "δ1 (true f)": "gt_focal.delta1", "δ1 (predicted f)": "pred_focal.delta1" } }),
+                Plot.dot(d.filter((r) => r.path === "PyTorch GPU FP32"), { x: "gt_focal.delta1", y: "sz", stroke: "path", r: 6.5, strokeWidth: 1.5 })] }));
+      first = false;
+    }
+    return wrap;
+  },
+  latency(el) {
+    const rows = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640" && r.median_ms > 0)
+      .map((r) => ({ ...r, path: pathOf(r), sz: sizeLabel(r.size) }));
+    if (!rows.length) return null;
+    const paths = [...new Set(rows.map((r) => r.path))];
+    return Plot.plot({ ...base(el, 0.45), marginLeft: 40,
+      x: { type: "log", label: "median latency per 640x480 frame, ms (log, lower is better)", grid: true },
+      y: { label: null, domain: ["S", "B", "L", "H+"].filter((s) => rows.some((r) => r.sz === s)) },
+      color: pathColor(paths),
+      marks: [Plot.ruleY(rows, Plot.groupY({ x1: "min", x2: "max" }, { y: "sz", x: "median_ms", stroke: css("--border") })),
+              Plot.dot(rows, { x: "median_ms", y: "sz", fill: "path", r: 4, tip: true,
+                channels: { path: "path", "p90 ms": "p90_ms", "peak memory (GB)": (r) => r.peak_footprint_bytes ? +(r.peak_footprint_bytes / 1e9).toFixed(2) : null } })] });
+  },
   floor(el) {
     // pair "e" compares two deployment paths with each other, not with the CPU FP32 reference: not on this chart
     const rows = (S.floor ?? []).filter((r) => r["net.absrel_inv"] > 0 && r.pair !== "e");
