@@ -18,7 +18,7 @@ sync_code() {
   ssh "$REMOTE" "mkdir -p $ROOT/repo $ROOT/logs"
   rsync -az --delete \
     --exclude .git --exclude results/ --exclude site/node_modules --exclude site/dist \
-    --exclude .venv --exclude __pycache__ --exclude REVISION --exclude 'assets/media/' \
+    --exclude .venv --exclude __pycache__ --exclude REVISION --exclude 'assets/media/' --filter 'P configs/splits/' \
     "$HERE/" "$REMOTE:$ROOT/repo/"
   # Results are produced against this commit; uncommitted changes to code are flagged.
   local rev; rev="$(git -C "$HERE" rev-parse --verify -q HEAD || echo uncommitted)"
