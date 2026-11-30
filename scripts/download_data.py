@@ -37,7 +37,20 @@ def fetch(key: str) -> dict:
     archive = dest_dir / url.rsplit("/", 1)[-1]
     if not archive.exists() or archive.stat().st_size != spec["bytes"]:
         print(f"downloading {url}", flush=True)
-        subprocess.run(["curl", "-L", "--fail", "-C", "-", "--retry", "5", "-o", str(archive), url], check=True)
+        if url.startswith("rsync://"):  # public rsync module; the password is published on the dataset page
+            env = {**os.environ, "RSYNC_PASSWORD": spec["rsync_password"]}
+            subprocess.run(["rsync", "--partial", str(url), str(archive)], check=True, env=env)
+            if spec.get("sha512_list"):
+                subprocess.run(["rsync", spec["sha512_list"], str(dest_dir / "checksums.sha512")], check=True, env=env)
+        else:
+            subprocess.run(["curl", "-L", "--fail", "-C", "-", "--retry", "5", "-o", str(archive), url], check=True)
+    if (dest_dir / "checksums.sha512").exists():  # verify against the publisher's list when there is one
+        listed = {ln.split()[-1].lstrip("*./"): ln.split()[0] for ln in (dest_dir / "checksums.sha512").read_text().splitlines() if ln.strip()}
+        if archive.name in listed:
+            h = hashlib.sha512(archive.read_bytes()).hexdigest()
+            if h != listed[archive.name]:
+                raise RuntimeError(f"{key}: sha512 mismatch with the publisher's list")
+            print(f"{archive.name}: sha512 matches the publisher's list", flush=True)
     size = archive.stat().st_size
     if size != spec["bytes"]:
         raise RuntimeError(f"{key}: size {size} != expected {spec['bytes']}")

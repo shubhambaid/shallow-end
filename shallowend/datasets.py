@@ -52,9 +52,30 @@ def kitti_item(item_id: str) -> Item:
     return Item(item_id, rgb, depth, valid, float(K[0, 0]))
 
 
+# ---------------------------------------------------------------- iBims-1 core (640x480, dense laser GT, CC BY 4.0)
+
+
+def _ibims_dir() -> Path:
+    return DATA / "ibims1/ibims1_core_mat"
+
+
+def ibims_ids() -> list[str]:
+    return sorted(p.stem for p in _ibims_dir().glob("*.mat"))
+
+
+def ibims_item(item_id: str) -> Item:
+    from scipy.io import loadmat
+
+    d = loadmat(_ibims_dir() / f"{item_id}.mat")["data"][0, 0]
+    depth = np.asarray(d["depth"], dtype=np.float32)
+    # Official masks: 1 = usable. Drop invalid laser returns and transparent surfaces.
+    valid = (depth > 1e-3) & (d["mask_invalid"] == 1) & (d["mask_transp"] == 1)
+    return Item(item_id, np.ascontiguousarray(d["rgb"]), depth, valid, float(d["calib"][0, 0]))
+
+
 # ---------------------------------------------------------------- registry and splits
 
-LOADERS = {"kitti": (kitti_ids, kitti_item)}
+LOADERS = {"kitti": (kitti_ids, kitti_item), "ibims": (ibims_ids, ibims_item)}
 
 
 def split_ids(dataset: str, split: str) -> list[str]:
@@ -69,8 +90,16 @@ def iterate(dataset: str, split: str, limit: int | None = None) -> Iterator[Item
 
 
 def make_splits() -> None:
-    """Deterministic subsets: ``eval`` every 5th KITTI frame (200), ``floor`` the first 50 of ``eval``."""
+    """Deterministic subsets: ``eval`` every 5th KITTI frame (200), ``floor`` the first 50 of ``eval``;
+    iBims-1 ``eval`` all 100 images, ``floor`` every 2nd (50)."""
     SPLITS.mkdir(parents=True, exist_ok=True)
+    if _ibims_dir().exists():
+        ib = ibims_ids()
+        (SPLITS / "ibims_eval.txt").write_text("\n".join(ib) + "\n")
+        (SPLITS / "ibims_floor.txt").write_text("\n".join(ib[::2]) + "\n")
+        print("ibims", len(ib))
+    if not _kitti_dir().exists():
+        return
     ids = kitti_ids()
     ev = ids[::5]
     (SPLITS / "kitti_eval.txt").write_text("\n".join(ev) + "\n")
