@@ -152,3 +152,11 @@ Calibration for W8A8 uses frames of the public clips, disjoint from every evalua
 **Queues (supervised, chained).** `q_phase0` floors (all sizes, iBims and KITTI) -> `q_phase1` Apple package check,
 exports at 480x640 / 352x1216 / 436x1024 / 480x854, full-split accuracy per backend, compute plans, latency ->
 `q_phase2` MLX validation, MLX precisions on the floor sets, MLX latency. Phase 3 (compression sweep) next.
+
+**Finding: Core ML CPU_ONLY drift is FP16 arithmetic on the CPU backend** (`results/phase1-diagnostics/`, 10 floor
+items each). The same single-image step exported with compute precision FLOAT32 (Apple's `CausalStep` and exporter
+helpers, nothing else changed) matches torch CPU FP32 to about 1e-6 on both CPU_ONLY and CPU_AND_GPU. The FP16
+package: CPU_AND_GPU 0.05 to 0.10% AbsRel_inv; CPU_ONLY 0.60% (S iBims), 2.3% (S KITTI), 1.4% (B KITTI), with only
+10 to 36% of KITTI pixels within 1%. So Core ML's GPU path keeps more internal precision than the CPU path for the
+same FP16 program. Practical: Apple's FP16 package is fine on GPU and ANE; wherever Core ML falls back to CPU,
+outdoor depth drifts 1 to 2%; an FP32-compute package removes the drift (its CPU latency still to be measured).

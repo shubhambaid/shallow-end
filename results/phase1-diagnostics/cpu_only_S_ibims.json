@@ -1,0 +1,74 @@
+{
+ "git_commit": "2d2b655c1fc759e02f19cd251869a359e3e2318b",
+ "timestamp_utc": "2026-11-30T15:44:01Z",
+ "machine": {
+  "hostname_alias": "goosemini",
+  "system": "Darwin",
+  "machine": "arm64",
+  "python": "3.12.14",
+  "os": "macOS 27.2 (26B123)",
+  "cpu": "Apple M4 Pro",
+  "cpu_cores": "12",
+  "memory_bytes": 25769803776,
+  "iogpu_wired_limit_mb": "21504",
+  "xcode_clt": "package-id: com.apple.pkg.CLTools_Executables\nversion: 27.0.0.0.1788430756\nvolume: /\nlocation: /\ninstall-time: 1793242827"
+ },
+ "runtime_state": {
+  "power_source": "AC",
+  "thermal": "Note: No thermal warning level has been recorded Note: No performance warning level has been recorded Note: No CPU power status has been recorded",
+  "loadavg_1_5_15": [
+   5.26,
+   4.34,
+   4.13
+  ]
+ },
+ "packages": {
+  "torch": "2.15.0",
+  "torchvision": "0.29.2",
+  "coremltools": "9.0",
+  "timm": "1.0.31",
+  "depth_pro_2": "0.1",
+  "mlx": "0.32.5",
+  "mlx-vlm": "0.8.1",
+  "mlx-metal": "0.32.5",
+  "numpy": "2.5.5",
+  "safetensors": "0.8.0",
+  "huggingface-hub": "2.5.0",
+  "av": "19.0.2",
+  "pillow": "13.0.0"
+ },
+ "depth_pro_2_commit": "aa389cbb0b74341664ed663a0966c859905cd6c0",
+ "experiment": "cpu-only-diagnostic",
+ "size": "S",
+ "dataset": "ibims",
+ "n_items": 10,
+ "reference": "torch CPU FP32 (Phase 0 floor predictions)",
+ "fp32_package": "depthpro2-s_480x640_w1_fp32compute.mlpackage",
+ "fp32_package_note": "Apple's CausalStep and exporter helpers, compute_precision FLOAT32 instead of FLOAT16, float32 input and output; nothing else changed",
+ "results": {
+  "fp16_pkg/CPU_ONLY": {
+   "absrel_inv": 0.006041533991368683,
+   "rel_inv_p95": 0.013662534344286114,
+   "delta_1.01": 0.7994697265624999,
+   "edge_f1_vs_ref": 0.9712380140452963
+  },
+  "fp16_pkg/CPU_AND_GPU": {
+   "absrel_inv": 0.0009640279759419422,
+   "rel_inv_p95": 0.0017996071758024027,
+   "delta_1.01": 0.9999866536458333,
+   "edge_f1_vs_ref": 0.9957890986140336
+  },
+  "fp32_pkg/CPU_ONLY": {
+   "absrel_inv": 9.046619877561852e-07,
+   "rel_inv_p95": 1.6682353881168882e-06,
+   "delta_1.01": 1.0,
+   "edge_f1_vs_ref": 0.9999997897883379
+  },
+  "fp32_pkg/CPU_AND_GPU": {
+   "absrel_inv": 9.018246062765685e-07,
+   "rel_inv_p95": 1.855727847570516e-06,
+   "delta_1.01": 1.0,
+   "edge_f1_vs_ref": 0.9999997897883379
+  }
+ }
+}
