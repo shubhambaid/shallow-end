@@ -5,6 +5,8 @@
 #   scripts/remote.sh sh CMD...                 run CMD directly over ssh (cwd = remote repo)
 #   scripts/remote.sh tail NAME [N]             show the last N lines of NAME's log
 #   scripts/remote.sh ls                        list tmux sessions
+#   scripts/remote.sh status                    supervised jobs (done / running / waiting / gave up)
+#   scripts/remote.sh forget NAME               stop supervising NAME and kill its session
 set -euo pipefail
 # user@host of the Mac: $SHALLOWEND_REMOTE, else the first line of the untracked .remote file at the repo root.
 REMOTE="${SHALLOWEND_REMOTE:-$(head -n1 "$(cd "$(dirname "$0")/.." && pwd)/.remote" 2>/dev/null)}"
@@ -37,13 +39,16 @@ case "$cmd" in
     q=$(printf '%q ' "$@")
     # The job runs from an immutable snapshot of the code (snap/NAME, own REVISION), so later syncs cannot change
     # the code or the commit stamp of a running queue. Results and generated splits go to the shared repo/.
-    snap="\$SHALLOWEND_ROOT/snap/$name"
-    ssh "$REMOTE" "$ENV tmux has-session -t $name 2>/dev/null && { echo session $name is still running; exit 1; }; rm -rf $snap && mkdir -p $snap && rsync -a --exclude results/ \$SHALLOWEND_ROOT/repo/ $snap/ && \
-      tmux new-session -d -s $name \"$ENV export SHALLOWEND_SHARED=\$SHALLOWEND_ROOT/repo; cd $snap && { echo START \\\$(date -u +%FT%TZ) rev \\\$(cat REVISION); $q; echo EXIT=\\\$? \\\$(date -u +%FT%TZ); } >> \$SHALLOWEND_ROOT/logs/$name.log 2>&1\" && \
-      echo started tmux session $name in snapshot, log: ~/$ROOT/logs/$name.log"
+    # It is registered with the supervisor (scripts/jobs.sh), which relaunches it after a crash or reboot.
+    printf '%s\n' "$q" | ssh "$REMOTE" "$ENV set -e; tmux has-session -t '=$name' 2>/dev/null && { echo session $name is still running; exit 1; }; \
+      snap=\$SHALLOWEND_ROOT/snap/$name; job=\$SHALLOWEND_ROOT/jobs/$name; rm -rf \$snap \$job; mkdir -p \$snap \$job; \
+      rsync -a --exclude results/ \$SHALLOWEND_ROOT/repo/ \$snap/; cat > \$job/cmd; \
+      bash \$SHALLOWEND_ROOT/repo/scripts/jobs.sh launch $name; echo registered and started $name, log: ~/$ROOT/logs/$name.log"
     ;;
+  status) ssh "$REMOTE" "bash $ROOT/repo/scripts/jobs.sh status" ;;
+  forget) ssh "$REMOTE" "bash $ROOT/repo/scripts/jobs.sh forget $1" ;;
   sh) ssh "$REMOTE" "$ENV cd \$SHALLOWEND_ROOT/repo 2>/dev/null || cd \$SHALLOWEND_ROOT; $*" ;;
   tail) ssh "$REMOTE" "tail -n ${2:-30} $ROOT/logs/$1.log" ;;
   ls) ssh "$REMOTE" "$ENV tmux ls" ;;
-  *) sed -n '2,8p' "$0"; exit 1 ;;
+  *) sed -n '2,10p' "$0"; exit 1 ;;
 esac

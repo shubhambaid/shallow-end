@@ -37,11 +37,20 @@ def export(size: str, height: int, width: int, window: int = 1) -> Path:
     if dest.exists():
         print("exists", dest)
         return dest
+    import shutil
+
+    # Build in a scratch folder and rename at the end: a crash mid-save must not leave a package that later runs
+    # would take as finished and skip.
+    scratch = dest.parent / f".tmp-{dest.stem}-{os.getpid()}"
+    shutil.rmtree(scratch, ignore_errors=True)
+    scratch.mkdir(parents=True)
     t0 = time.perf_counter()
-    path = export_stream(load_model(SIZES[size]), SIZES[size], height, width, window, dest.parent)
-    secs = time.perf_counter() - t0
-    if path != dest:
+    try:
+        path = export_stream(load_model(SIZES[size]), SIZES[size], height, width, window, scratch)
         path.rename(dest)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    secs = time.perf_counter() - t0
     import coremltools as ct
 
     meta = dict(ct.models.MLModel(str(dest), skip_model_load=True).user_defined_metadata)
