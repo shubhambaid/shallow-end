@@ -2,7 +2,7 @@
 R := scripts/remote.sh
 SIZE ?= S
 
-.PHONY: help setup test remote-setup models data splits reference floor sync-results ls
+.PHONY: help setup test remote-setup models data splits reference floor queues status supervisor sync-results floor-report ls
 
 help:
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F':.*## ' '{printf "  %-14s %s\n", $$1, $$2}'
@@ -30,6 +30,18 @@ reference: ## Phase 0 reference checks (weights CDN vs HF, official example, CLI
 
 floor: ## Phase 0 noise floor for SIZE (default S)
 	$(R) run floor_$(SIZE) -- python -m shallowend.floor $(SIZE)
+
+queues: ## register the chained, supervised phase queues (0 -> 1 -> 2 -> 3 -> 4A) on the Mac
+	for q in 0 1 2 3 4; do $(R) run q_phase$$q -- bash scripts/queue_phase$$q.sh; done
+
+status: ## supervised jobs on the Mac (done / running / waiting / gave up)
+	$(R) status
+
+supervisor: ## install the launchd agent that relaunches unfinished jobs (at login and every 5 min)
+	$(R) sync && $(R) sh 'bash scripts/jobs.sh install-agent'
+
+floor-report: ## floor summary table (results/phase0-floor/summary.csv)
+	uv run python -m shallowend.report_floor
 
 sync-results: ## pull result JSON/CSV from the Mac
 	bash scripts/sync_results.sh
