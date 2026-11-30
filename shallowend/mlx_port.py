@@ -57,7 +57,7 @@ class MLXPredictor:
         if recipe:
             from .mlx_quant import apply_recipe
 
-            apply_recipe(self.model, recipe)
+            self.quant_report = apply_recipe(self.model, recipe)
 
     def __call__(self, rgb: np.ndarray) -> tuple[np.ndarray, float]:
         x = normalize(rgb)[None]

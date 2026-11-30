@@ -101,6 +101,10 @@ def make_predictor(a: argparse.Namespace):
         return TorchPredictor(a.size, a.device, a.precision)
     if a.backend == "coreml":
         return CoreMLPredictor(a.size, a.compute_units, a.package)
+    if a.backend == "mlx":
+        from .mlx_port import MLXPredictor
+
+        return MLXPredictor(a.size, a.precision, a.recipe)
     raise NotImplementedError(a.backend)
 
 

@@ -145,6 +145,22 @@ def build(a):
 
         return call, (lambda: None), (lambda: {"package": path.name, "package_bytes":
                                                sum(f.stat().st_size for f in path.rglob("*") if f.is_file())})
+    if a.backend == "mlx":
+        import mlx.core as mx
+
+        from .mlx_port import MLXPredictor, normalize
+        from .mlx_quant import weight_bytes
+
+        pred = MLXPredictor(a.size, a.precision, a.recipe)
+        x = normalize(rgb)[None]
+        mx.eval(x)
+        mx.reset_peak_memory()
+
+        def call():
+            mx.eval(pred.model(x))
+
+        return call, (lambda: None), (lambda: {"mlx_peak_memory_bytes": int(mx.get_peak_memory()),
+                                               "mlx_weight_bytes": weight_bytes(pred.model)})
     raise NotImplementedError(a.backend)
 
 
