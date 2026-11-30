@@ -134,7 +134,9 @@ def evaluate(a: argparse.Namespace) -> Path | None:
         inv, f_fov = predictor(item.rgb)
         dt = time.perf_counter() - t0
         seconds.append(dt)
-        np.savez_compressed(pred_dir / f"{item.id}.npz", inverse_depth=inv.astype(np.float32), f_fov=f_fov)
+        pred_file = pred_dir / f"{item.id}.npz"  # Sintel ids are "<scene>/<frame>": one folder per scene
+        pred_file.parent.mkdir(parents=True, exist_ok=True)
+        np.savez_compressed(pred_file, inverse_depth=inv.astype(np.float32), f_fov=f_fov)
         row = {"id": item.id, "seconds": dt, "f_gt": item.f_px, "f_fov": f_fov}
         if item.depth is not None:
             row["focal_rel_err"] = metrics.focal_error(f_fov, item.f_px)
