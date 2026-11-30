@@ -102,3 +102,53 @@ replaced `urlretrieve`, which had hung with no timeout).
 **Published.** github.com/shubhambaid/shallow-end, public, from commit `f3492b3`. History was not rewritten: result
 files record the commits that produced them. Older commits contain the Mac's tailnet address and macOS temp paths
 in CLI output; both were removed from the current tree (`.remote` file, `scrub()` in `write_result`).
+
+## 2026-11-30 (night): auto-recovery, bugs found and fixed, Phases 1 to 3 prepared
+
+**Unattended running.** Shubham asked for the work to continue overnight and survive failures. `scripts/jobs.sh` is a
+supervisor driven by a user LaunchAgent (`com.alethiclabs.shallowend.supervisor`, at login and every 5 min): every
+`remote.sh run` job is registered (command, snapshot, attempts, done marker) and relaunched if it is unfinished and
+its tmux session is gone; failing jobs retry up to 6 times, then show GAVE_UP in `remote.sh status`. Jobs run under
+`caffeinate -is`. Tested: a killed job is relaunched as attempt 2; after `tmux kill-server` (what a reboot does to
+jobs) launchd alone relaunched all jobs, and they outlived the launchd process. Every step is resumable (results
+skip, downloads resume, Core ML exports are atomic), so relaunches continue rather than restart. Limits: the Mac
+restarts after a power cut (`autorestart 1`), but FileVault holds the boot until someone logs in.
+
+**Bugs found and fixed tonight.**
+1. KITTI loader: the GT path replaced both `_image_` in the file name, so every KITTI floor config for S and B
+   failed while the queue carried on. Fixed; a dataset self-test (`python -m shallowend.datasets --check`) now gates
+   every queue, failed steps make a queue exit non-zero (the supervisor retries), and later phases also start when
+   an earlier one gives up.
+2. GT metrics: infinite depth (sky predicted on a LiDAR point) was replaced by 1e6 m, which pushed S's KITTI RMSE to
+   110 m. Predictions are now clipped to each dataset's evaluation range (KITTI 80 m, iBims 50 m, Sintel 1000 m), as
+   in the paper. All floor results were deleted and are being regenerated at one commit (`305e0b7`).
+3. mlx-vlm 0.8.1 bug: `FOVHead` casts its input to `self.proj.weight.dtype`, which is uint32 once `proj` is
+   quantized, silently truncating features: 8-bit quantization of the FOV moved the focal by 4 to 13%. The same
+   quantization applied independently in PyTorch (fake-quant of Apple's module) moves it under 1%. We keep the FOV
+   head in FP32 (2.1M parameters); with that, MLX 8-bit matches PyTorch (within 0.3%). Worth reporting upstream
+   (public action, Shubham's call).
+4. Apple's Core ML package from the HF cache fails to compile ("weight.bin doesn't exist"): the cache stores files as
+   symlinks. We copy it without symlinks first.
+
+**Phase 0 checks done.** Our export of S (Apple's exporter, public commit) at 854x480 w4 is **bitwise identical** to
+Apple's released `depthpro2-s_w4.mlpackage` (`res_854x480`) on 6 consecutive frames, with the same FP16 divisors. So
+Core ML results here apply to Apple's own packages. The queue repeats this for B, L, H+.
+
+**Phase 2 early.** The mlx-vlm port matches PyTorch CPU FP32 for S block by block (worst block relative max error
+1.6e-5, block 0) and end to end (inverse-depth AbsRel 1.1e-6, focal 6e-7) on one iBims and one KITTI image. No new
+port is needed. MLX quantization covers Linear layers only (encoder blocks and FOV trunk); convs stay unquantized.
+
+**Early signals (one image each, S; to be measured properly, not findings).** MLX: bf16 0.29%, fp16 0.03%, 8-bit
+group 64 encoder 0.12%, 4-bit group 64 encoder 7.3% (edge F1 0.42), mxfp4 20.6%. Core ML vs its FP16 package: int8
+per-channel 0.75%, int4 per-block-32 encoder 16%, 4-bit palettized cross-frame blocks 14%, **W8A8 50% (edge F1
+0.006)**: activation quantization destroys the model, plausibly DINOv3's outlier activations. Compute plan for S at
+480x640: CPU_AND_NE puts all 580 ops on the Neural Engine; ALL moves 42 small ops (9% of cost) to the GPU.
+
+**Decisions taken (obvious, logged).** Full-split references run on MPS FP32 (floor pair a: equal to CPU FP32 within
+about 1e-6 for S; checked for L and H+ in the floor before relying on it). Core ML CPU_ONLY is evaluated on full
+splits for S and B only. Latency runs last, alone, behind a quiet-machine gate (load and busy-process check).
+Calibration for W8A8 uses frames of the public clips, disjoint from every evaluation set.
+
+**Queues (supervised, chained).** `q_phase0` floors (all sizes, iBims and KITTI) -> `q_phase1` Apple package check,
+exports at 480x640 / 352x1216 / 436x1024 / 480x854, full-split accuracy per backend, compute plans, latency ->
+`q_phase2` MLX validation, MLX precisions on the floor sets, MLX latency. Phase 3 (compression sweep) next.

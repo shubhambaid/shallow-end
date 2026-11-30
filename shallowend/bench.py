@@ -129,7 +129,10 @@ def build(a):
         from .coreml_export import package_path
         from .run_eval import CoreMLPredictor
 
-        path = Path(a.package) if a.package else package_path(a.size, h, w, 1)
+        from .coreml_quant import quantized_path
+
+        path = Path(a.package) if a.package else (quantized_path(a.size, h, w, a.recipe) if a.recipe
+                                                  else package_path(a.size, h, w, 1))
         units = getattr(ct.ComputeUnit, CoreMLPredictor.UNITS[a.compute_units])
         t0 = time.perf_counter()
         model = ct.models.MLModel(str(path), compute_units=units, function_name=a.function)

@@ -61,13 +61,13 @@ class CoreMLPredictor:
 
     UNITS = {"cpu": "CPU_ONLY", "gpu": "CPU_AND_GPU", "ane": "CPU_AND_NE", "all": "ALL"}
 
-    def __init__(self, size: str, compute_units: str, package: str | None):
+    def __init__(self, size: str, compute_units: str, package: str | None, recipe: str | None = None):
         import coremltools as ct
         import torch
         from depth_pro_2.model import PRESETS, load_checkpoint, to_normalized_tensor
         from depth_pro_2.network.fov import FOVEstimator
 
-        self.ct, self.torch, self.size, self.package = ct, torch, size, package
+        self.ct, self.torch, self.size, self.package, self.recipe = ct, torch, size, package, recipe
         self.units = getattr(ct.ComputeUnit, self.UNITS[compute_units])
         self.models: dict[tuple[int, int], object] = {}
         self.fov = FOVEstimator()
@@ -79,8 +79,14 @@ class CoreMLPredictor:
     def _model(self, h: int, w: int):
         if (h, w) not in self.models:
             from .coreml_export import package_path
+            from .coreml_quant import quantized_path
 
-            path = Path(self.package) if self.package else package_path(self.size, h, w, 1)
+            if self.package:
+                path = Path(self.package)
+            elif self.recipe:
+                path = quantized_path(self.size, h, w, self.recipe)
+            else:
+                path = package_path(self.size, h, w, 1)
             t0 = time.perf_counter()
             self.models[(h, w)] = self.ct.models.MLModel(str(path), compute_units=self.units)
             self.load_seconds[f"{h}x{w}"] = time.perf_counter() - t0
@@ -100,7 +106,7 @@ def make_predictor(a: argparse.Namespace):
     if a.backend == "torch":
         return TorchPredictor(a.size, a.device, a.precision)
     if a.backend == "coreml":
-        return CoreMLPredictor(a.size, a.compute_units, a.package)
+        return CoreMLPredictor(a.size, a.compute_units, a.package, a.recipe)
     if a.backend == "mlx":
         from .mlx_port import MLXPredictor
 
