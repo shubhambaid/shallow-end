@@ -25,12 +25,16 @@ def depth_from_inverse(inv: np.ndarray, f_px: float, width: int | None = None) -
 # ---------------------------------------------------------------- accuracy vs ground truth
 
 
-def gt_metrics(pred: np.ndarray, gt: np.ndarray, valid: np.ndarray) -> dict[str, float]:
-    """AbsRel, RMSE, log RMSE, delta1-3 of metric depth ``pred`` vs ``gt`` on ``valid``. Infinite pred counts as wrong."""
+def gt_metrics(pred: np.ndarray, gt: np.ndarray, valid: np.ndarray, max_depth: float | None = None) -> dict[str, float]:
+    """AbsRel, RMSE, log RMSE, delta1-3 of metric depth ``pred`` vs ``gt`` on ``valid``.
+
+    Predictions are clipped to the dataset's evaluation range [1e-3, max_depth]; infinite depth (sky predicted where
+    the GT has a surface) is placed at max_depth, as in the paper (Table 8 note). Without a cap, a 1e6 m stand-in
+    would dominate RMSE and AbsRel."""
     p = pred[valid].astype(np.float64)
     g = gt[valid].astype(np.float64)
-    p = np.where(np.isfinite(p), p, 1e6)  # sky predicted where GT has a surface: a large, finite error
-    p = np.maximum(p, EPS)
+    cap = 1e6 if max_depth is None else float(max_depth)
+    p = np.clip(np.where(np.isfinite(p), p, cap), 1e-3, cap)
     ratio = np.maximum(p / g, g / p)
     return {
         "abs_rel": float(np.mean(np.abs(p - g) / g)),
@@ -57,7 +61,7 @@ def fit_affine_inverse(inv: np.ndarray, inv_gt: np.ndarray, keep: float = 0.8, i
     return float(s), float(t)
 
 
-def aligned_metrics(inv: np.ndarray, gt: np.ndarray, valid: np.ndarray) -> dict[str, float]:
+def aligned_metrics(inv: np.ndarray, gt: np.ndarray, valid: np.ndarray, max_depth: float | None = None) -> dict[str, float]:
     """Relative accuracy: per-image affine fit in inverse depth, then depth metrics; plus median scaling."""
     inv_gt = 1.0 / gt[valid].astype(np.float64)
     x = inv[valid].astype(np.float64)
@@ -65,16 +69,16 @@ def aligned_metrics(inv: np.ndarray, gt: np.ndarray, valid: np.ndarray) -> dict[
     aligned = np.full(gt.shape, np.inf)
     aligned_inv = np.maximum(s * inv.astype(np.float64) + t, EPS)
     aligned[valid] = 1.0 / aligned_inv[valid]
-    out = {f"affine_{k}": v for k, v in gt_metrics(aligned, gt, valid).items() if k != "n_pixels"}
+    out = {f"affine_{k}": v for k, v in gt_metrics(aligned, gt, valid, max_depth).items() if k != "n_pixels"}
     out["affine_scale"], out["affine_shift"] = s, t
     return out
 
 
-def median_scaled_metrics(pred: np.ndarray, gt: np.ndarray, valid: np.ndarray) -> dict[str, float]:
+def median_scaled_metrics(pred: np.ndarray, gt: np.ndarray, valid: np.ndarray, max_depth: float | None = None) -> dict[str, float]:
     p = pred[valid]
     fin = np.isfinite(p)
     scale = float(np.median(gt[valid][fin]) / np.median(p[fin])) if fin.any() else 1.0
-    out = {f"medscale_{k}": v for k, v in gt_metrics(pred * scale, gt, valid).items() if k != "n_pixels"}
+    out = {f"medscale_{k}": v for k, v in gt_metrics(pred * scale, gt, valid, max_depth).items() if k != "n_pixels"}
     out["medscale_scale"] = scale
     return out
 

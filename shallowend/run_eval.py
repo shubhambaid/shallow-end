@@ -127,9 +127,10 @@ def evaluate(a: argparse.Namespace) -> Path | None:
         row = {"id": item.id, "seconds": dt, "f_gt": item.f_px, "f_fov": f_fov}
         if item.depth is not None:
             row["focal_rel_err"] = metrics.focal_error(f_fov, item.f_px)
-            row["gt_focal"] = metrics.gt_metrics(metrics.depth_from_inverse(inv, item.f_px), item.depth, item.valid)
-            row["pred_focal"] = metrics.gt_metrics(metrics.depth_from_inverse(inv, f_fov), item.depth, item.valid)
-            row["aligned"] = metrics.aligned_metrics(inv, item.depth, item.valid)
+            cap = item.max_depth
+            row["gt_focal"] = metrics.gt_metrics(metrics.depth_from_inverse(inv, item.f_px), item.depth, item.valid, cap)
+            row["pred_focal"] = metrics.gt_metrics(metrics.depth_from_inverse(inv, f_fov), item.depth, item.valid, cap)
+            row["aligned"] = metrics.aligned_metrics(inv, item.depth, item.valid, cap)
         items.append(row)
         print(f"{len(items):4d} {item.id} {dt:6.2f}s f_fov={f_fov:8.2f} f_gt={item.f_px}"
               + (f" d1={row['gt_focal']['delta1']:.4f}" if "gt_focal" in row else ""), flush=True)

@@ -80,3 +80,12 @@ def test_scrub_keeps_json_escapes():
     out = json.loads(scrub(s))["stdout"]
     assert out == "Wrote <tmp>, <tmp>\nFocal length: 1566.8 px"
     assert json.loads(scrub(json.dumps({"p": "/Users/someone/shallowend/x"})))["p"] == "~/shallowend/x"
+
+
+def test_gt_metrics_caps_sky_at_max_depth():
+    gt = np.full((4, 4), 70.0)
+    valid = np.ones_like(gt, dtype=bool)
+    pred = gt.copy()
+    pred[0, 0] = np.inf  # sky predicted on a 70 m LiDAR point
+    m = metrics.gt_metrics(pred, gt, valid, max_depth=80.0)
+    assert np.isclose(m["rmse"], np.sqrt(10.0**2 / 16)) and m["delta1"] == 1.0  # 80 vs 70 is within 1.25

@@ -19,6 +19,7 @@ DATA = ROOT / "data"
 SPLITS = Path(os.environ.get("SHALLOWEND_SHARED", Path(__file__).resolve().parents[1])) / "configs/splits"
 
 KITTI_MAX_DEPTH = 80.0  # standard KITTI evaluation cap
+IBIMS_MAX_DEPTH = 50.0  # iBims-1 laser scans reach about 50 m (corridor_01 max 51.8 m)
 
 
 @dataclass
@@ -28,6 +29,7 @@ class Item:
     depth: np.ndarray | None
     valid: np.ndarray | None
     f_px: float | None
+    max_depth: float | None = None  # evaluation range cap: predictions are clipped to it (sky -> max_depth)
 
 
 # ---------------------------------------------------------------- KITTI depth val_selection_cropped (352x1216)
@@ -51,7 +53,7 @@ def kitti_item(item_id: str) -> Item:
     rgb = np.asarray(Image.open(img).convert("RGB"))
     depth = np.asarray(Image.open(gt), dtype=np.float32) / 256.0
     valid = (depth > 1e-3) & (depth <= KITTI_MAX_DEPTH)
-    return Item(item_id, rgb, depth, valid, float(K[0, 0]))
+    return Item(item_id, rgb, depth, valid, float(K[0, 0]), KITTI_MAX_DEPTH)
 
 
 # ---------------------------------------------------------------- iBims-1 core (640x480, dense laser GT, CC BY 4.0)
@@ -72,7 +74,7 @@ def ibims_item(item_id: str) -> Item:
     depth = np.asarray(d["depth"], dtype=np.float32)
     # Official masks: 1 = usable. Drop invalid laser returns and transparent surfaces.
     valid = (depth > 1e-3) & (d["mask_invalid"] == 1) & (d["mask_transp"] == 1)
-    return Item(item_id, np.ascontiguousarray(d["rgb"]), depth, valid, float(d["calib"][0, 0]))
+    return Item(item_id, np.ascontiguousarray(d["rgb"]), depth, valid, float(d["calib"][0, 0]), IBIMS_MAX_DEPTH)
 
 
 # ---------------------------------------------------------------- MPI Sintel (1024x436, dense depth, flow, occlusions)
@@ -123,7 +125,7 @@ def sintel_item(item_id: str) -> Item:
     K = sintel_cam(_sintel_depth_root() / "camdata_left" / scene / f"{frame}.cam")
     rgb = np.asarray(Image.open(_sintel_complete_root() / SINTEL_PASS / scene / f"{frame}.png").convert("RGB"))
     valid = np.isfinite(depth) & (depth > 1e-3) & (depth < SINTEL_MAX_DEPTH)
-    return Item(item_id, rgb, depth.astype(np.float32), valid, float(K[0, 0]))
+    return Item(item_id, rgb, depth.astype(np.float32), valid, float(K[0, 0]), SINTEL_MAX_DEPTH)
 
 
 def sintel_flow(item_id: str) -> tuple[np.ndarray, np.ndarray] | None:
