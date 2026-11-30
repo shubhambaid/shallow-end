@@ -10,24 +10,28 @@
 set -uo pipefail
 ROOT=${SHALLOWEND_ROOT:-$HOME/shallowend}
 export PATH=/opt/homebrew/bin:$PATH
-until [ -f "$ROOT/jobs/q_phase0/done" ]; do sleep 60; done
+FAILED=0
+step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
+# Phase 0 finished, or gave up after retries on a deterministic failure (its results so far are still usable).
+until [ -f "$ROOT/jobs/q_phase0/done" ] || [ -f "$ROOT/jobs/q_phase0/gave_up" ]; do sleep 60; done
 for i in $(seq 1 180); do
   [ -f "$ROOT/data/sintel_depth/.extracted" ] && [ -f "$ROOT/data/sintel_complete/.extracted" ] && break
   sleep 60
 done
 python -m shallowend.datasets
+python -m shallowend.datasets --check || { echo "DATA CHECK FAILED"; exit 2; }
 DATASETS="ibims kitti"
 [ -f "$SHALLOWEND_SHARED/configs/splits/sintel_eval.txt" ] && DATASETS="ibims kitti sintel"
 echo "datasets: $DATASETS"
 
-for SIZE in S B L H; do python -m shallowend.apple_package_check $SIZE || echo "APPLE CHECK FAILED $SIZE"; done
+for SIZE in S B L H; do step python -m shallowend.apple_package_check $SIZE; done
 
 HWS="480x640 352x1216 436x1024 480x854"
 for SIZE in S B L H; do
-  for HW in $HWS; do python -m shallowend.coreml_export $SIZE $HW --window 1 || echo "EXPORT FAILED $SIZE $HW"; done
+  for HW in $HWS; do step python -m shallowend.coreml_export $SIZE $HW --window 1; done
 done
 
-ev() { python -m shallowend.run_eval --group phase1-eval --split eval "$@" || echo "EVAL FAILED $*"; }
+ev() { step python -m shallowend.run_eval --group phase1-eval --split eval "$@"; }
 for SIZE in S B L H; do
   for DS in $DATASETS; do
     ev --size $SIZE --dataset $DS --backend torch --device mps --precision fp32
@@ -44,11 +48,11 @@ for SIZE in S B L H; do
   for HW in $HWS; do
     PKG="$ROOT/models/coreml/$SIZE/depthpro2-$(echo $SIZE | tr SBLH sblh)_${HW}_w1.mlpackage"
     [ -d "$PKG" ] || continue
-    for U in ane all; do python -m shallowend.compute_plan "$PKG" --units $U || echo "PLAN FAILED $PKG $U"; done
+    for U in ane all; do step python -m shallowend.compute_plan "$PKG" --units $U; done
   done
 done
 
-b() { python -m shallowend.bench "$@" || echo "BENCH FAILED $*"; }
+b() { step python -m shallowend.bench "$@"; }
 for SIZE in S B L H; do
   for HW in $HWS; do
     b --backend torch --size $SIZE --hw $HW --device mps --precision fp32
@@ -60,4 +64,5 @@ for SIZE in S B L H; do
     fi
   done
 done
-echo "queue_phase1 done"
+echo "queue_phase1 finished, failed steps: $FAILED"
+exit $FAILED  # non-zero: the supervisor retries (finished steps are skipped)

@@ -38,14 +38,16 @@ def _kitti_dir() -> Path:
 
 
 def kitti_ids() -> list[str]:
-    return sorted(p.name.replace("_image_", "_X_").removesuffix(".png") for p in (_kitti_dir() / "image").glob("*.png"))
+    """Image file stems, e.g. ``2011_09_26_drive_0002_sync_image_0000000005_image_02``."""
+    return sorted(p.stem for p in (_kitti_dir() / "image").glob("*.png"))
 
 
 def kitti_item(item_id: str) -> Item:
     d = _kitti_dir()
-    img = d / "image" / (item_id.replace("_X_", "_image_") + ".png")
-    gt = d / "groundtruth_depth" / (item_id.replace("_X_", "_groundtruth_depth_") + ".png")
-    K = np.loadtxt(d / "intrinsics" / (item_id.replace("_X_", "_image_") + ".txt")).reshape(3, 3)
+    img = d / "image" / f"{item_id}.png"
+    # "_image_" appears twice in the name; only the first (after the drive) names the folder type.
+    gt = d / "groundtruth_depth" / (item_id.replace("_sync_image_", "_sync_groundtruth_depth_", 1) + ".png")
+    K = np.loadtxt(d / "intrinsics" / f"{item_id}.txt").reshape(3, 3)
     rgb = np.asarray(Image.open(img).convert("RGB"))
     depth = np.asarray(Image.open(gt), dtype=np.float32) / 256.0
     valid = (depth > 1e-3) & (depth <= KITTI_MAX_DEPTH)
@@ -175,5 +177,30 @@ def make_splits() -> None:
     print("kitti", len(ids), "eval", len(ev))
 
 
+def check() -> None:
+    """Self-test before any queue: every split's first and last item loads, with GT coverage and a focal length.
+    Exits non-zero on any failure so a broken loader stops the queue instead of failing every config quietly."""
+    import sys
+
+    bad = []
+    for f in sorted(SPLITS.glob("*_eval.txt")):
+        name = f.stem.removesuffix("_eval")
+        ids = split_ids(name, "eval")
+        for item_id in (ids[0], ids[-1]):
+            try:
+                it = LOADERS[name][1](item_id)
+                cover = float(it.valid.mean())
+                ok = it.rgb.ndim == 3 and it.rgb.dtype == np.uint8 and cover > 0.001 and it.f_px and it.f_px > 0
+                print(f"{name:7s} {item_id[:60]:60s} rgb {it.rgb.shape} valid {cover:.3f} f {it.f_px:.1f}", "ok" if ok else "BAD")
+                if not ok:
+                    bad.append(item_id)
+            except Exception as e:  # noqa: BLE001
+                print(f"{name} {item_id}: {type(e).__name__}: {e}")
+                bad.append(item_id)
+    sys.exit(1 if bad else 0)
+
+
 if __name__ == "__main__":
-    make_splits()
+    import sys
+
+    check() if "--check" in sys.argv else make_splits()

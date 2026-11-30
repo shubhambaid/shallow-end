@@ -82,6 +82,7 @@ def main() -> None:
                rid(var, a.size, a.dataset, a.split), "--group", "phase0-floor", "--label", f"{a.size} {tag}: {label}"]
         subprocess.run(cmd)
     print("failed configs:", failed or "none")
+    sys.exit(1 if failed else 0)  # the queue records the failure; the supervisor retries
 
 
 if __name__ == "__main__":
