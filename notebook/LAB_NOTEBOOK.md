@@ -51,3 +51,43 @@ divisor 1. Smoke test on one random-noise frame: compiles on all four compute-un
 median S latency 82 ms CPU_ONLY, 37 ms CPU_AND_GPU, 57 ms CPU_AND_NE, 59 ms ALL. **Surprise to check:** CPU_ONLY's
 mean output on that noise frame differs from GPU/ANE by about 20% (0.108 vs 0.129) while GPU and ANE agree. Noise is
 out of distribution; the KITTI floor will show whether CPU_ONLY diverges on real images.
+
+## 2026-11-30 (later): decisions, iBims, clips, first floor numbers
+
+**Decisions (Shubham, 2026-11-30).** Indoor: iBims-1, plus about 300 NYU images later for comparability with
+Petrouil. Real video: freely licensed clips that can be posted publicly. License: the study is non-commercial
+(posting on LinkedIn and experimenting in public, nothing else); weight-repo naming as proposed in
+`docs/LICENSE_NOTES.md`. sudo on goosemini approved for the wired-memory limit and powermetrics (needs a password
+over ssh, so Shubham runs it). Runs over 2 h may go overnight.
+
+**iBims-1** (CC BY 4.0, so usable on the site with attribution): `ibims1_core_mat.zip` via the publisher's public
+rsync, sha512 matches the publisher's list. 100 images, 640x480, valid mask = depth > 0, not invalid, not
+transparent (99.9% of pixels on `corridor_01`).
+
+**Clips** (`configs/clips.json`, Wikimedia Commons). Camera stillness probed by phase correlation against the first
+frame over 300 frames: Yonge-Dundas crosswalk (CC0) 0 px, parking-lot security camera (public domain) 0 px,
+roundabout (CC0) 1 px at 256 px width (rejected). Fixed-camera clip: the crosswalk. Walk: "Stegna, Poland" (CC BY
+3.0). Drive: "Dashcam Recording (urban)" (CC0). Frames processed at 854x480, the default size of Apple's Core ML
+packages, so Apple's released `w4` packages run on them unchanged.
+
+**Provenance fix.** `remote.sh run` used to execute in the same `repo/` that later syncs overwrite, so a queue
+running during a sync picked up a new `REVISION` (and once a `-dirty` stamp from an untracked file). Jobs now run
+from an immutable snapshot (`~/shallowend/snap/<name>`); results and generated splits go to the shared checkout.
+The first S/iBims floor (mixed stamps) was deleted and is being rerun inside the Phase 0 queue.
+
+**Metric fix.** Apple's SI boundary F1 gives 0.963, not 1, for bitwise-identical maps (a direction or threshold
+with no edges contributes zero recall). It stays as the GT metric (paper-comparable); fidelity now uses a pooled
+edge F1 that is exactly 1 for identical maps.
+
+**First floor look (S, iBims, 50 images; superseded by the clean rerun, numbers to be confirmed).**
+- Every repeat in a new process is bitwise identical (CPU FP32, MPS bf16, Core ML GPU): run-to-run noise is zero.
+- CPU vs MPS at FP32: inverse-depth AbsRel 1e-6.
+- Against CPU FP32: MPS fp16 autocast 0.06%, Core ML FP16 GPU 0.08%, Core ML ANE 0.16%, MPS bf16 autocast
+  (Apple's default) 0.35% (GT delta1 -0.31 pt), **Core ML FP16 CPU_ONLY 0.60%** (only 80% of pixels within 1%,
+  GT delta1 -0.61 pt). The CPU_ONLY outlier seen on a noise frame holds on real images. To check on KITTI and other
+  sizes before writing it up.
+- S on this subset: metric delta1 76.2% (GT focal) and 72.3% (predicted focal); the paper reports 78.2% and 74.1% on
+  all 100 images.
+
+**Running overnight** (`q_phase0`, snapshot `b638d46`, about 5 to 6 h): floors for S, B, L, H+ on iBims and KITTI
+(Core ML exports at 480x640 and 352x1216 for every size), CDN vs HF weight check, H+ reference example.
