@@ -7,6 +7,7 @@ import importlib.metadata as md
 import json
 import os
 import platform
+import re
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -106,12 +107,26 @@ def stamp(**extra: Any) -> dict[str, Any]:
     }
 
 
+_PATH_PATTERNS = [
+    (re.compile(r"/(?:private/)?var/folders/[^\s\\\"',]+"), "<tmp>"),
+    (re.compile(r"/Users/[^/\s\"']+"), "~"),
+    (re.compile(r"/home/[^/\s\"']+"), "~"),
+]
+
+
+def scrub(text: str) -> str:
+    """Replace per-user home and temp paths in result text (published files carry no host paths)."""
+    for pattern, repl in _PATH_PATTERNS:
+        text = pattern.sub(repl, text)
+    return text
+
+
 def write_result(path: str | Path, payload: dict[str, Any]) -> Path:
     """Write a result JSON atomically (runners skip configs whose file exists, so no partial files)."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, indent=1, sort_keys=False, default=_default) + "\n")
+    tmp.write_text(scrub(json.dumps(payload, indent=1, sort_keys=False, default=_default)) + "\n")
     tmp.replace(path)
     return path
 

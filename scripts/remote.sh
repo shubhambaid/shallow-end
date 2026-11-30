@@ -6,7 +6,9 @@
 #   scripts/remote.sh tail NAME [N]             show the last N lines of NAME's log
 #   scripts/remote.sh ls                        list tmux sessions
 set -euo pipefail
-REMOTE="${SHALLOWEND_REMOTE:-goosemini@100.104.128.73}"
+# user@host of the Mac: $SHALLOWEND_REMOTE, else the first line of the untracked .remote file at the repo root.
+REMOTE="${SHALLOWEND_REMOTE:-$(head -n1 "$(cd "$(dirname "$0")/.." && pwd)/.remote" 2>/dev/null)}"
+[ -n "$REMOTE" ] || { echo "set SHALLOWEND_REMOTE=user@host or write it to .remote" >&2; exit 1; }
 ROOT="${SHALLOWEND_REMOTE_ROOT:-shallowend}"          # relative to remote $HOME
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 ENV='export PATH=/opt/homebrew/bin:$HOME/.local/bin:$PATH; export SHALLOWEND_ROOT=$HOME/'"$ROOT"';

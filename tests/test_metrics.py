@@ -69,3 +69,14 @@ def test_edge_f1_pooled_is_one_for_identical_and_drops_with_noise():
     noisy = d * np.exp(np.random.default_rng(1).normal(0, 0.05, d.shape))
     assert metrics.edge_f1_pooled(noisy, d) < 1.0
     assert metrics.fidelity(1 / d, 1 / d)["edge_f1_vs_ref"] == 1.0
+
+
+def test_scrub_keeps_json_escapes():
+    import json
+
+    from shallowend.provenance import scrub
+
+    s = json.dumps({"stdout": "Wrote /var/folders/lc/abc/T/tmp1/x.png, /var/folders/lc/abc/T/tmp1/x.npz.\nFocal length: 1566.8 px"})
+    out = json.loads(scrub(s))["stdout"]
+    assert out == "Wrote <tmp>, <tmp>\nFocal length: 1566.8 px"
+    assert json.loads(scrub(json.dumps({"p": "/Users/someone/shallowend/x"})))["p"] == "~/shallowend/x"
