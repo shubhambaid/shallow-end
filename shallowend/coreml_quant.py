@@ -91,20 +91,25 @@ def calibration_frames(height: int, width: int, n: int = 16) -> list[dict]:
     return out
 
 
-def quantized_path(size: str, height: int, width: int, recipe: str) -> Path:
-    base = package_path(size, height, width, 1)
+def quantized_path(size: str, height: int, width: int, recipe: str, window: int = 1) -> Path:
+    base = package_path(size, height, width, window)
     return base.parent / "q" / f"{base.stem}__{recipe.replace(':', '-').replace('+', '_')}.mlpackage"
 
 
-def compress(size: str, height: int, width: int, recipe: str) -> Path:
+def compress(size: str, height: int, width: int, recipe: str, window: int = 1) -> Path:
+    """Compress the FP16 package at this size and window (``window`` > 1: the stateful streaming step)."""
     import coremltools as ct
     import coremltools.optimize.coreml as cto
 
-    dest = quantized_path(size, height, width, recipe)
+    from .coreml_export import export
+
+    dest = quantized_path(size, height, width, recipe, window)
     if dest.exists():
         print("exists", dest.name)
         return dest
-    src = package_path(size, height, width, 1)
+    src = package_path(size, height, width, window)
+    if not src.exists():
+        export(size, height, width, window)
     model = ct.models.MLModel(str(src), skip_model_load=True)
     names = list(cto.get_weights_metadata(model, weight_threshold=2048).keys())
     report, t0 = {}, time.perf_counter()
@@ -133,7 +138,8 @@ def compress(size: str, height: int, width: int, recipe: str) -> Path:
     tmp.rename(dest)
     size_bytes = sum(f.stat().st_size for f in dest.rglob("*") if f.is_file())
     write_result(RESULTS / "phase3-coreml-compress" / f"{dest.stem}.json",
-                 {**stamp(experiment="coreml-compress", size=size, height=height, width=width, recipe=recipe),
+                 {**stamp(experiment="coreml-compress", size=size, height=height, width=width, recipe=recipe,
+                         window=window),
                   "source": src.name, "package": dest.name, "package_bytes": size_bytes,
                   "source_bytes": sum(f.stat().st_size for f in src.rglob("*") if f.is_file()),
                   "seconds": time.perf_counter() - t0, "terms": report})
@@ -146,6 +152,7 @@ if __name__ == "__main__":
     p.add_argument("size", choices=list(SIZES))
     p.add_argument("hw")
     p.add_argument("recipe")
+    p.add_argument("--window", type=int, default=1)
     a = p.parse_args()
     h, w = map(int, a.hw.split("x"))
-    compress(a.size, h, w, a.recipe)
+    compress(a.size, h, w, a.recipe, a.window)
