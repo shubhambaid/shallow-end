@@ -52,11 +52,21 @@ const evCols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], [
   ["aligned.affine_delta1", "δ1 (affine)", 4], ["focal_rel_err", "Focal err", 4]];
 const bench = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640");
 const pathName = (r) => r.backend === "torch" ? `PyTorch ${r.device === "cpu" ? "CPU" : "GPU"} ${r.precision === "fp32" ? "FP32" : r.precision}`
+  : r.backend === "mlx" ? `MLX ${r.precision === "fp32" ? "FP32" : r.precision}`
   : ({ gpu: "Core ML GPU", ane: "Core ML Neural Engine", cpu: "Core ML CPU", all: "Core ML all units" })[r.compute_units];
 const benchBy = ["S", "B", "L", "H"].map((z) => { const rs = bench.filter((r) => r.size === z); if (!rs.length) return null;
   const best = rs.reduce((a, r) => (r.median_ms < a.median_ms ? r : a)); const ref = rs.find((r) => r.backend === "torch" && r.device === "mps" && r.precision === "fp32");
   const ane = rs.find((r) => r.compute_units === "ane"), gpu = rs.find((r) => r.compute_units === "gpu");
-  return { z: z === "H" ? "H+" : z, best, ref, ane, gpu }; }).filter(Boolean);
+  const mlx32 = rs.find((r) => r.backend === "mlx" && r.precision === "fp32");
+  return { z: z === "H" ? "H+" : z, best, ref, ane, gpu, mlx32 }; }).filter(Boolean);
+const speedups = benchBy.filter((b) => b.ref).map((b) => 1 - b.best.median_ms / b.ref.median_ms);
+const bestBackends = [...new Set(benchBy.map((b) => (b.best.backend === "mlx" ? "MLX" : b.best.backend === "coreml" ? "Core ML" : "PyTorch")))];
+// Phase 2: MLX against the CPU FP32 reference, by precision.
+const mlxPairs = S.phase2_mlx_pairs ?? [];
+const mlxRange = (p) => { const v = mlxPairs.filter((r) => r.precision === p && r.absrel_inv > 0).map((r) => r.absrel_inv);
+  return v.length ? [Math.min(...v), Math.max(...v)] : null; };
+const mlxOverflow = [...new Set(mlxPairs.filter((r) => r.verdict_fidelity === "non finite output").map((r) => (r.size === "H" ? "H+" : r.size)))];
+const mlxFaster = benchBy.filter((b) => b.mlx32 && b.ref).map((b) => 1 - b.mlx32.median_ms / b.ref.median_ms);
 // "clearly": more than 5% faster than the GPU (run-to-run p90 sits within about 1% of the median).
 const aneWins = benchBy.filter((b) => b.ane && b.gpu && b.ane.median_ms < 0.95 * b.gpu.median_ms).map((b) => b.z);
 const allNeverBest = benchBy.length > 0 && benchBy.every((b) => b.best.compute_units !== "all");
@@ -106,7 +116,8 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
       {apple.length > 0 && apple.every((a) => a.bitwise) && <li><strong>Our Core ML exports are bitwise identical to Apple's released packages</strong> ({apple.length} sizes), so the Core ML results here apply to Apple's own files.</li>}
       {mlxv.length > 0 && <li><strong>The community MLX port matches PyTorch block by block</strong> (worst relative error {sci(Math.max(...mlxv.map((m) => m.worst_block_rel_max)))} in any encoder block).</li>}
       {ev.length > 0 && pathGap !== null && <li><strong>At full precision, the model size decides accuracy, not the backend.</strong> Paths of one size agree within {(100 * pathGap).toFixed(2)} points of δ1 on real ground truth (Core ML on the CPU aside); S to {sizeGapOf("ibims")?.big ?? "the largest"} is {sizeGapOf("ibims") ? (100 * sizeGapOf("ibims").gap).toFixed(0) : "?"} points on iBims-1.</li>}
-      {benchBy.length > 0 && <li><strong>Core ML is the fastest way to run it</strong>, {benchBy.map((b) => `${b.z} in ${b.best.median_ms.toFixed(0)} ms`).join(", ")} per 640x480 frame on an M4 Pro, {Math.round(100 * Math.min(...benchBy.filter((b) => b.ref).map((b) => 1 - b.best.median_ms / b.ref.median_ms)))} to {Math.round(100 * Math.max(...benchBy.filter((b) => b.ref).map((b) => 1 - b.best.median_ms / b.ref.median_ms)))}% faster than PyTorch on the GPU.</li>}
+      {benchBy.length > 0 && speedups.length > 0 && <li><strong>{bestBackends.join(" and ")} {bestBackends.length > 1 ? "are" : "is"} the fastest way to run it</strong>: {benchBy.map((b) => `${b.z} in ${b.best.median_ms.toFixed(0)} ms (${pathName(b.best)})`).join(", ")} per 640x480 frame on an M4 Pro, {Math.round(100 * Math.min(...speedups))} to {Math.round(100 * Math.max(...speedups))}% faster than PyTorch FP32 on the GPU.</li>}
+      {mlxOverflow.length > 0 && <li><strong>Plain FP16 is not always safe.</strong> In the MLX port, {mlxOverflow.join(" and ")} overflows FP16 in its first encoder block and outputs nothing but NaN. Apple's Core ML export rescales activations to avoid exactly this.</li>}
     </ol>
     <p class="note">The compression and video results are still running; this list grows as each phase finishes.</p>
   </section>
@@ -151,11 +162,12 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
         {focalErr.ibims && <p><strong>The focal estimator is shared by every size</strong>, so its error is the same for all of them: {(100 * focalErr.ibims).toFixed(1)}% mean on iBims-1{focalErr.kitti ? `, ${(100 * focalErr.kitti).toFixed(1)}% on KITTI` : ""}{focalErr.sintel ? `, ${(100 * focalErr.sintel).toFixed(0)}% on Sintel` : ""}. With the predicted focal length instead of the true one, depth is off by the same factor, which costs more δ1 than any backend choice.</p>}
       </div>
       <Chart name="latency" title="Latency by size and path"
-        caption="Median of timed runs at 640x480 on the M4 Pro, after warm-up, on a quiet machine. Core ML with all compute units is in the table only. The table's peak memory is the process footprint; it leaves out Core ML's file-mapped weights and Neural Engine buffers, so it is not comparable between backends."
+        caption="Median of timed runs at 640x480 on the M4 Pro, after warm-up, on a quiet machine. MLX is shown at fp16 (bf16 for L, where fp16 overflows); MLX FP32 and Core ML with all compute units are in the table. The table's peak memory is the process footprint; it leaves out Core ML's file-mapped weights and Neural Engine buffers, so it is not comparable between backends."
         rows={bench} columns={benchCols} wide />
       {benchBy.length > 0 && (
         <div class="finding">
-          <p><strong>Core ML is the fastest full-precision path at every size.</strong> {benchBy.map((b) => `${b.z}: ${pathName(b.best)} ${b.best.median_ms.toFixed(0)} ms${b.ref ? ` against ${b.ref.median_ms.toFixed(0)} ms for PyTorch` : ""}`).join("; ")}.</p>
+          <p><strong>The fastest uncompressed path, per size.</strong> {benchBy.map((b) => `${b.z}: ${pathName(b.best)} ${b.best.median_ms.toFixed(0)} ms${b.ref ? ` against ${b.ref.median_ms.toFixed(0)} ms for PyTorch FP32` : ""}`).join("; ")}.</p>
+          {mlxFaster.length > 0 && mlxRange("fp32") && <p><strong>MLX is a free speed-up at FP32.</strong> The community MLX port gives the same depth as PyTorch (within {sci(mlxRange("fp32")[1])}, the device floor) and is {Math.round(100 * Math.min(...mlxFaster))} to {Math.round(100 * Math.max(...mlxFaster))}% faster on the same GPU.{mlxRange("fp16") && mlxRange("bf16") && ` At reduced precision MLX FP16 stays within ${pct(mlxRange("fp16")[1])} of FP32, against ${pct(mlxRange("bf16")[0])} to ${pct(mlxRange("bf16")[1])} for bf16`}{mlxOverflow.length > 0 && `, except that ${mlxOverflow.join(" and ")} overflows FP16 and returns NaN everywhere`}.</p>}
           <p><strong>The Neural Engine is not a free speed-up{aneWins.length > 0 ? `: it clearly beats the GPU only at ${aneWins.join(", ")}` : ""}.</strong> {benchBy.filter((b) => b.ane && b.gpu).map((b) => `${b.z} ${b.ane.median_ms.toFixed(0)} ms on the Neural Engine, ${b.gpu.median_ms.toFixed(0)} ms on the GPU`).join("; ")}. {allNeverBest && 'Letting Core ML pick the units ("all") was never the fastest choice.'}</p>
         </div>
       )}
