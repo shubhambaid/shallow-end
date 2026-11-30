@@ -174,3 +174,12 @@ CPU_ONLY drifts about 2% on KITTI at every size; L on the Neural Engine sits hig
 there. Phase 1 bug: Sintel ids contain a slash, so the per-scene prediction folder was never created and every
 Sintel eval failed (FileNotFoundError); fixed and Phase 1 re-registered (finished results are skipped). Site
 redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed by his push of `008052f`.
+
+## 2026-12-01 03:00 IST: Phase 1 complete
+
+- q_phase1 finished with 0 failed steps after the Sintel path fix (results/phase1-eval, phase1-bench, compute plans).
+- Accuracy: for a given size and dataset, every full-precision path except Core ML CPU_ONLY agrees within 0.37 points of delta1 (true focal). Size dominates: S to H+ is 16 points on iBims-1.
+- Core ML CPU_ONLY on KITTI loses 1.8 to 1.9 points of delta1 (S, B): the floor's FP16-on-CPU drift is visible against ground truth.
+- Focal error is identical across sizes (shared FOV estimator): 7.3% iBims-1, 9.8% KITTI, 37% Sintel (mean relative). With predicted focal, delta1 drops far more than any backend choice moves it.
+- Latency at 640x480: Core ML is fastest at every size, 18 to 27% faster than PyTorch MPS FP32. The Neural Engine beats the GPU by more than 5% only at H+ (453 vs 509 ms); at S and B it is slower; at L a tie. CPU_AND_NE+GPU ("all") was never fastest. p90 within about 1% of median.
+- Caveat recorded on the site: phys_footprint for Core ML excludes file-mapped weights and ANE buffers (H+ shows 0.44 GiB), so memory is not compared across backends. A fair memory measure (e.g. vmmap or footprint --all including mapped files) is a todo for Phase 3, where package size is the primary size metric anyway.

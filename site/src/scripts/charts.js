@@ -49,17 +49,18 @@ const renderers = {
     return wrap;
   },
   latency(el) {
-    const rows = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640" && r.median_ms > 0)
+    // "all" units is left to the table: it sits next to the Neural Engine and needs a sixth colour.
+    const rows = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640" && r.median_ms > 0 && r.compute_units !== "all")
       .map((r) => ({ ...r, path: pathOf(r), sz: sizeLabel(r.size) }));
     if (!rows.length) return null;
-    const paths = [...new Set(rows.map((r) => r.path))];
+    const paths = [...PATHS, "PyTorch CPU FP32"].filter((p) => rows.some((r) => r.path === p));
     return Plot.plot({ ...base(el, 0.45), marginLeft: 40,
       x: { type: "log", label: "median latency per 640x480 frame, ms (log, lower is better)", grid: true },
       y: { label: null, domain: ["S", "B", "L", "H+"].filter((s) => rows.some((r) => r.sz === s)) },
       color: pathColor(paths),
       marks: [Plot.ruleY(rows, Plot.groupY({ x1: "min", x2: "max" }, { y: "sz", x: "median_ms", stroke: css("--border") })),
               Plot.dot(rows, { x: "median_ms", y: "sz", fill: "path", r: 4, tip: true,
-                channels: { path: "path", "p90 ms": "p90_ms", "peak memory (GB)": (r) => r.peak_footprint_bytes ? +(r.peak_footprint_bytes / 1e9).toFixed(2) : null } })] });
+                channels: { path: "path", "median ms": "median_ms", "p90 ms": "p90_ms" } })] });
   },
   floor(el) {
     // pair "e" compares two deployment paths with each other, not with the CPU FP32 reference: not on this chart
