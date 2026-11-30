@@ -96,6 +96,31 @@ def quantized_path(size: str, height: int, width: int, recipe: str, window: int 
     return base.parent / "q" / f"{base.stem}__{recipe.replace(':', '-').replace('+', '_')}.mlpackage"
 
 
+def weight_names(model, threshold: int = 2048) -> list[str]:
+    """Names of the const weights that compression can touch (ndarray with at least ``threshold`` elements).
+
+    Same rule as coremltools.optimize.coreml.get_weights_metadata, which we cannot use: in coremltools 9.0 it crashes
+    on the B and larger packages ("'list' object has no attribute 'val'") when a weight feeds an op with a list
+    input, because it reads every child-op input as a single Var. Only the names are needed here."""
+    import numpy as np
+    from coremltools.converters.mil.frontend.milproto import load as milproto_load
+    from coremltools.models import utils as model_utils
+
+    prog = model_utils._convert_model_spec_to_pymil_prog(model, model.get_spec().specificationVersion, milproto_load.load)
+    names: list[str] = []
+
+    def walk(block) -> None:
+        for op in block.operations:
+            for b in op.blocks:
+                walk(b)
+            if op.op_type == "const" and isinstance(op.val.val, np.ndarray) and op.val.val.size >= threshold:
+                names.append(op.name)
+
+    for f in prog.functions.values():
+        walk(f)
+    return names
+
+
 def compress(size: str, height: int, width: int, recipe: str, window: int = 1) -> Path:
     """Compress the FP16 package at this size and window (``window`` > 1: the stateful streaming step)."""
     import coremltools as ct
@@ -111,7 +136,7 @@ def compress(size: str, height: int, width: int, recipe: str, window: int = 1) -
     if not src.exists():
         export(size, height, width, window)
     model = ct.models.MLModel(str(src), skip_model_load=True)
-    names = list(cto.get_weights_metadata(model, weight_threshold=2048).keys())
+    names = weight_names(model, 2048)
     report, t0 = {}, time.perf_counter()
     for term in recipe.split("+"):
         m = TERM.match(term)
