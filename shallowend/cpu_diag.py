@@ -37,7 +37,7 @@ def fp32_package(size: str, h: int, w: int):
                      inputs=[ct.TensorType(name="frame", shape=frame.shape, dtype=np.float32)],
                      outputs=[ct.TensorType(name="inverse_depth", dtype=np.float32)],
                      minimum_deployment_target=ct.target.iOS18, compute_precision=ct.precision.FLOAT32)
-    tmp = dest.with_name(dest.name + ".tmp")
+    tmp = dest.with_name(".tmp-" + dest.name)  # Core ML only saves to a path ending in .mlpackage
     pkg.save(str(tmp))
     tmp.rename(dest)
     del torch
