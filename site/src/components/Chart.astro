@@ -1,0 +1,27 @@
+---
+// A figure: an interactive chart (drawn client-side by src/scripts/charts.js) plus the same data as a table.
+// If the renderer has no data yet, the figure shows a "pending" note instead of an empty chart.
+interface Props { name: string; title: string; caption?: string; rows?: Record<string, unknown>[];
+  columns?: [string, string, number?][]; wide?: boolean }
+const { name, title, caption, rows = [], columns = [], wide = false } = Astro.props;
+const fmt = (v: unknown, digits?: number) =>
+  v === null || v === undefined || v === "" ? "" :
+  typeof v === "number" && digits !== undefined ? (Math.abs(v) > 0 && Math.abs(v) < 10 ** -digits ? v.toExponential(1) : v.toFixed(digits)) :
+  String(v);
+---
+<figure class={wide ? "wide" : ""}>
+  <div class="chart" data-chart={name} role="img" aria-label={title}></div>
+  <div class="pending" data-pending={name} hidden>Pending: this chart fills in when its results are in.</div>
+  <figcaption><strong>{title}.</strong> {caption}</figcaption>
+  {rows.length > 0 && (
+    <details>
+      <summary>Show the data as a table ({rows.length} rows)</summary>
+      <div class="table-wrap">
+        <table>
+          <thead><tr>{columns.map(([, label]) => <th>{label}</th>)}</tr></thead>
+          <tbody>{rows.map((r) => <tr>{columns.map(([key, , d]) => <td>{fmt(r[key], d)}</td>)}</tr>)}</tbody>
+        </table>
+      </div>
+    </details>
+  )}
+</figure>

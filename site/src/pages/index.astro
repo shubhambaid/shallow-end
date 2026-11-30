@@ -1,0 +1,147 @@
+---
+import "../styles/global.css";
+import Chart from "../components/Chart.astro";
+import site from "../data/site.json";
+
+const S = site.summary ?? {};
+const pct = (v, d = 2) => (v === null || v === undefined ? "n/a" : `${(100 * v).toFixed(d)}%`);
+const sci = (v) => (v === null || v === undefined ? "n/a" : v.toExponential(1));
+const arch = site.architecture;
+const params = arch ? Object.fromEntries(Object.entries(arch).map(([k, v]) => [k, (v.params_depth_model / 1e6).toFixed(0)])) : {};
+const floor = S.floor ?? [];
+const fl = (size, ds, pair) => floor.find((r) => r.size === size && r.dataset === ds && r.pair === pair);
+const repeats = floor.filter((r) => ["c", "c2", "d2"].includes(r.pair));
+const allRepeatsBitwise = repeats.length > 0 && repeats.every((r) => r.bitwise_equal_fraction === 1);
+const deviceFloor = floor.filter((r) => r.pair === "a").map((r) => r["net.absrel_inv"]);
+const cpuOnly = floor.filter((r) => r.pair === "d_cpu");
+const gpu = floor.filter((r) => r.pair === "d_gpu");
+const floorCols = [["size", "Size"], ["dataset", "Data"], ["pair", "Pair"], ["description", "Comparison"],
+  ["bitwise_equal_fraction", "Bitwise", 2], ["net.absrel_inv", "AbsRel_inv", 6], ["net.delta_1.01", "δ<1.01", 4],
+  ["net.edge_f1_vs_ref", "Edge F1", 4], ["paired.gt_focal.delta1", "Δ δ1 (GT f)", 4]];
+const diag = site.cpuDiagnostic ?? [];
+const clipsCredit = Object.entries(site.clips ?? {});
+---
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Shallow End</title>
+  <meta name="description" content="How far can Apple's Depth Pro 2 be shrunk and sped up on Apple Silicon before it loses metric accuracy and frame-to-frame stability? An open, floor-aware study." />
+  <meta property="og:title" content="Shallow End: Depth Pro 2 on Apple Silicon" />
+  <meta property="og:description" content="Compression and speed of Apple's Depth Pro 2 across PyTorch, Core ML and MLX, measured against a noise floor." />
+  <meta property="og:image" content="https://shallowend.alethic-labs.com/og.png" />
+  <link rel="icon" href="/favicon.svg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Lora:ital,wght@0,500;0,600;1,500&display=swap" rel="stylesheet" />
+  <script is:inline>
+    try { const t = localStorage.getItem("theme"); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#top">Shallow End</a>
+    <nav>
+      <a href="#floor">Floor</a><a href="#backends">Backends</a><a href="#quantization">Quantization</a>
+      <a href="#video">Video</a><a href="#recommendation">Recommendation</a><a href="#reproduce">Reproduce</a>
+    </nav>
+    <button class="theme-toggle" id="theme">Theme</button>
+  </header>
+  <main id="top">
+    <section class="hero">
+      <div class="kicker">Alethic Labs · an open study by Shubham Baid · work in progress</div>
+      <h1>How shallow can Depth Pro 2 go on a Mac?</h1>
+      <p class="lede">Apple's Depth Pro 2 predicts metric depth, sharp at edges and steady across video frames. This study measures how
+        far it can be compressed and sped up on Apple Silicon (PyTorch, Core ML on CPU, GPU and Neural Engine, and MLX) before it loses
+        accuracy, edges, focal length or temporal stability, and it measures the noise floor first.</p>
+      <div class="callout gray dither"><span class="icon">⏳</span><div><p>The experiments are running. Sections below fill in from the
+        result files as phases finish; nothing here is a finding until its section says so.</p></div></div>
+    </section>
+
+    <h2 id="model"><span class="num">1</span>What Depth Pro 2 is</h2>
+    <p>Released by Apple ML Research in November 2026: a DINOv3 vision transformer encoder, a DPT decoder and a separate focal-length
+      estimator. It runs at the input's native resolution. For video, some encoder blocks attend across frames, so the depth of one
+      frame can use its neighbours. Four sizes: S ({params.S ?? "?"}M parameters), B ({params.B ?? "?"}M), L ({params.L ?? "?"}M) and
+      H+ ({params.H ?? "?"}M), plus a 23.5M focal estimator they share.</p>
+    {site.weightsIdentical && <p class="note">Apple's CDN checkpoints and its Hugging Face safetensors are tensor-for-tensor identical for every size.</p>}
+
+    <h2 id="floor"><span class="num">2</span>The noise floor</h2>
+    <p>Before ranking anything, the same weights went through paths that should agree, on the same 50 iBims-1 (indoor) and 50 KITTI
+      (outdoor) images. A difference smaller than these is not a difference.</p>
+    {floor.length > 0 && (
+      <div class="stat-row">
+        <div class="stat dither"><div class="v">{allRepeatsBitwise ? "0" : "≠0"}</div><div class="l">run-to-run noise: every repeat in a new process was bitwise identical ({repeats.length} checks)</div></div>
+        <div class="stat dither"><div class="v">{sci(Math.max(...deviceFloor))}</div><div class="l">largest CPU vs GPU difference at FP32 (inverse-depth AbsRel)</div></div>
+        <div class="stat dither"><div class="v">{pct(Math.max(...gpu.map((r) => r["net.absrel_inv"])))}</div><div class="l">largest gap of Core ML FP16 on the GPU from the reference</div></div>
+        <div class="stat dither"><div class="v">{pct(Math.max(...cpuOnly.map((r) => r["net.absrel_inv"])), 1)}</div><div class="l">largest gap of the same FP16 package on CPU only</div></div>
+      </div>
+    )}
+    <Chart name="floor" title="Every full-precision path, against the CPU FP32 reference"
+      caption="Inverse-depth AbsRel per path, size and dataset (log scale). Repeats are omitted: they were bitwise identical."
+      rows={floor} columns={floorCols} wide />
+    {diag.length > 0 && (
+      <div class="callout orange dither"><span class="icon">🔎</span><div>
+        <p><strong>Core ML on CPU only drifts, and FP16 arithmetic is why.</strong> The same model exported with FP32 compute matches the
+          reference on CPU and GPU alike ({diag.map((d) => `${d.size} ${d.dataset}: ${sci(d.results["fp32_pkg/CPU_ONLY"].absrel_inv)}`).join(", ")});
+          Apple's FP16 package on CPU only does not ({diag.map((d) => `${d.size} ${d.dataset}: ${pct(d.results["fp16_pkg/CPU_ONLY"].absrel_inv)}`).join(", ")}).
+          On the GPU the FP16 package stays within {pct(Math.max(...diag.map((d) => d.results["fp16_pkg/CPU_AND_GPU"].absrel_inv)))}.</p></div></div>
+    )}
+
+    <h2 id="backends"><span class="num">3</span>Backends at full precision</h2>
+    <div class="pending">Accuracy against ground truth, latency and peak memory for every size on PyTorch, Core ML (each compute unit)
+      and MLX. Running.</div>
+
+    <h2 id="quantization"><span class="num">4</span>How far compression goes</h2>
+    <Chart name="pareto" title="Compression against fidelity"
+      caption="Each point is one recipe (Core ML palettization or linear quantization, MLX affine quantization) on iBims-1. The dithered band is the spread between Apple's own full-precision deployment paths: inside it, a compressed model is as faithful as an uncompressed one."
+      wide />
+
+    <h2 id="sensitivity"><span class="num">5</span>Which parts are sensitive</h2>
+    <div class="pending">One component at a time compressed hard (encoder blocks within a frame, cross-frame blocks, decoder, head,
+      focal estimator), the rest left at full precision. Running.</div>
+
+    <h2 id="video"><span class="num">6</span>Video stability</h2>
+    <div class="pending">Jitter along ground-truth motion on Sintel and flicker on real public clips, for every video mode and the best
+      compressed variants. Running.</div>
+
+    <h2 id="recommendation"><span class="num">7</span>What to use</h2>
+    <div class="pending">The practical answer (size, backend, precision per use case) comes last, from the measured frontier.</div>
+
+    <h2 id="limitations"><span class="num">8</span>Limitations</h2>
+    <ul>
+      <li>One machine: a Mac mini with an M4 Pro (24 GB). Other chips will differ in speed; the fidelity results should transfer.</li>
+      <li>Evaluation subsets, not full benchmarks: iBims-1 (100 images), 200 KITTI frames, Sintel (metrics only, its license forbids
+        republishing frames). The paper's exact frames are not published, so comparisons with it are approximate.</li>
+      <li>Weight compression only, without retraining or calibration-aware fine-tuning.</li>
+    </ul>
+
+    <h2 id="reproduce"><span class="num">9</span>Reproduce it</h2>
+    <pre><code>git clone https://github.com/shubhambaid/shallow-end && cd shallow-end
+uv sync --frozen --extra mac            # Apple Silicon Mac
+python scripts/download_models.py       # pinned weights, sha256 recorded
+python -I scripts/download_data.py kitti_val_selection ibims1 sintel_depth sintel_complete
+python -m shallowend.datasets && python -m shallowend.floor S --dataset ibims</code></pre>
+    <p class="note">Every number on this page is built from <code>results/</code> at commit <code>{site.commit}</code> ({site.built}).
+      Summary tables: <a href="https://github.com/shubhambaid/shallow-end/tree/main/results/summary">results/summary</a>.</p>
+
+    <footer>
+      <p>By Shubham Baid, <a href="https://alethic-labs.com">Alethic Labs</a>. Code: <a href="https://github.com/shubhambaid/shallow-end">github.com/shubhambaid/shallow-end</a> (Apache 2.0).
+        Previous study: <a href="https://looptax.alethic-labs.com">LoopTax</a>.</p>
+      <p>Depth Pro 2 is Apple's (arXiv 2611.26603). Apple Machine Learning Research Model is licensed under the Apple Machine Learning
+        Research Model License Agreement. This is independent research; Apple does not endorse it.</p>
+      <p>Data: KITTI (CC BY-NC-SA 3.0), iBims-1 (CC BY 4.0), MPI Sintel (research license). Clips from Wikimedia Commons:
+        {clipsCredit.map(([k, c], i) => <span>{i > 0 ? "; " : ""}<a href={c.page}>{k}</a> ({c.license}{c.artist ? `, ${c.artist}` : ""})</span>)}.</p>
+    </footer>
+  </main>
+  <script>
+    import "../scripts/charts.js";
+    const btn = document.getElementById("theme");
+    btn?.addEventListener("click", () => {
+      const dark = getComputedStyle(document.documentElement).colorScheme.includes("dark");
+      const next = dark ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      try { localStorage.setItem("theme", next); } catch {}
+    });
+  </script>
+</body>
+</html>
