@@ -160,3 +160,10 @@ package: CPU_AND_GPU 0.05 to 0.10% AbsRel_inv; CPU_ONLY 0.60% (S iBims), 2.3% (S
 10 to 36% of KITTI pixels within 1%. So Core ML's GPU path keeps more internal precision than the CPU path for the
 same FP16 program. Practical: Apple's FP16 package is fine on GPU and ANE; wherever Core ML falls back to CPU,
 outdoor depth drifts 1 to 2%; an FP32-compute package removes the drift (its CPU latency still to be measured).
+
+**Published (2026-11-30, Shubham's go-ahead).** Pushed `843aee2` to github.com/shubhambaid/shallow-end. Reported the
+mlx-vlm focal-head bug upstream with a standalone reproduction (Apple's example photo, only `head.proj` quantized at
+8-bit: focal 1566.83 -> 1731.31 px, +10.5%; with the cast taken from an unquantized parameter: 1566.74 px):
+github.com/Neywa-Labs/mlx-vlm/issues/2858. A sync had restored host temp paths in three reference results after the
+local scrub; `sync_results.sh` now scrubs after every pull and the Mac copy is scrubbed too. GitHub Pages: workflow
+committed; enabling Pages in the repo settings was refused by the session's permission check and is left to Shubham.
