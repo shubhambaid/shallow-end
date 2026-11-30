@@ -1,6 +1,7 @@
 # Verbatim copy of apple/ml-depth-pro src/depth_pro/eval/boundary_metrics.py (main, fetched 2026-11-30),
 # used only to test shallowend.metrics.si_boundary_f1. Copyright (C) 2024 Apple Inc. All Rights Reserved.
-# Distributed under the Apple sample-code license of github.com/apple/ml-depth-pro (see its LICENSE).
+# Distributed under the Apple sample-code license of github.com/apple/ml-depth-pro; full text, notice and
+# disclaimers in tests/third_party/LICENSE_ml-depth-pro.
 from typing import List, Tuple
 
 import numpy as np
