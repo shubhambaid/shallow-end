@@ -7,3 +7,4 @@ REMOTE="${SHALLOWEND_REMOTE:-$(head -n1 "$(cd "$(dirname "$0")/.." && pwd)/.remo
 HERE="$(cd "$(dirname "$0")/.." && pwd)"
 rsync -av --prune-empty-dirs --include '*/' --include '*.json' --include '*.csv' --include '*.txt' \
   --exclude '*' "$REMOTE:shallowend/repo/results/" "$HERE/results/"
+python3 "$HERE/scripts/scrub_results.py" "$HERE/results" | tail -1  # published files carry no host paths
