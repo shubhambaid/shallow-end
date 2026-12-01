@@ -51,6 +51,16 @@ for SIZE in S B L H; do
   done
 done
 
+# Latency of the MLX base where it is fp16s (L since 2026-12-01: fp16 with the residual divisor), plain and quantized.
+for SIZE in S B L H; do
+  P=$(python -m shallowend.mlx_port base $SIZE)
+  [ $P = fp16s ] || continue
+  step python -m shallowend.bench --backend mlx --size $SIZE --hw 480x640 --device gpu --precision $P --group phase3-bench
+  for R in $(mlx_recipes $SIZE); do
+    step python -m shallowend.bench --backend mlx --size $SIZE --hw 480x640 --device gpu --precision $P --recipe $R --group phase3-bench
+  done
+done
+
 # Neural Engine, floor splits, against the CPU FP32 reference like round 1.
 for SIZE in S B L; do
   for DS in ibims kitti; do

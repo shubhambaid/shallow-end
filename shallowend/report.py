@@ -164,7 +164,7 @@ def main() -> None:
     write_csv("deployment_spread", [{"size": k[0], "dataset": k[1], **v} for k, v in sorted(spread.items())])
     write_csv("phase1_eval", eval_rows())
     write_csv("phase1_bench", bench_rows("phase1-bench"))
-    write_csv("phase2_mlx_pairs", compression_rows("phase2-mlx", spread))
+    write_csv("phase2_mlx_pairs", compression_rows("phase2-mlx", spread) + compression_rows("phase2-mlx-fp16s", spread))
     write_csv("phase3_coreml", compression_rows("phase3-coreml", spread))
     write_csv("phase3_mlx", compression_rows("phase3-mlx", spread))
     write_csv("phase3_bench", bench_rows("phase3-bench"))

@@ -182,14 +182,17 @@ def mlx_block_states(model, rgb: np.ndarray) -> list[np.ndarray]:
 
 def base_precision(size: str) -> str:
     """Reduced-precision MLX base for compression and video runs: fp16 where the Phase 2 fp16 runs produced finite
-    output on both floor splits (it is about 8x closer to FP32 than bf16), bf16 otherwise (fp16 overflows for L)."""
+    output on both floor splits (it is about 8x closer to FP32 than bf16); else fp16s (fp16 with the residual
+    divisor) where its runs are finite on both; else bf16. Before 2026-12-01 08:40 IST, L used bf16 (round 1)."""
     from .provenance import RESULTS
 
-    for ds in ("ibims", "kitti"):
-        f = RESULTS / "phase2-mlx" / f"{ds}-floor__mlx-{size}-gpu-fp16.json"
-        if not f.exists() or json.loads(f.read_text()).get("status", "ok") != "ok":
-            return "bf16"
-    return "fp16"
+    def ok(group: str, precision: str) -> bool:
+        files = [RESULTS / group / f"{ds}-floor__mlx-{size}-gpu-{precision}.json" for ds in ("ibims", "kitti")]
+        return all(f.exists() and json.loads(f.read_text()).get("status", "ok") == "ok" for f in files)
+
+    if ok("phase2-mlx", "fp16"):
+        return "fp16"
+    return "fp16s" if ok("phase2-mlx-fp16s", "fp16s") else "bf16"
 
 
 if __name__ == "__main__":
