@@ -202,7 +202,7 @@ redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed b
 - First look at S (screening, floor splits, not yet a finding): every Core ML and MLX recipe is outside the deployment spread on iBims except MLX w8g32:enc (not distinguishable). Best 8-bit: MLX w8g32:enc 0.41 to 0.47%, Core ML lin8:all 0.9 to 1.2%, pal8:all 0.9 to 1.1%. 4-bit per-tensor palettization and W8A8 destroy S (AbsRel_inv over 50%). Per-component pal4: reassemble and patch embed are cheap, the within-frame blocks are the damage (pal4:within alone over 240%).
 - MLX `all` = encoder + FOV trunk, so its network fidelity equals `enc` exactly; the difference is only in the focal estimate. Expected, not a bug.
 
-## 2026-12-01 07:30 IST: Phase 3 at H+; compressed packages depend on the compute unit
+## 2026-12-01 07:10 IST: Phase 3 at H+; compressed packages depend on the compute unit
 
 - Phase 3 screening done for S, B and L; H+ in progress (palettizing H+ takes about 35 minutes per recipe). Lossless on both floor splits (inside the deployment spread or not distinguishable from it): S MLX w8g32:enc, B MLX w8g32:enc, L Core ML lin8:all and pal8:all (GPU). Nothing below 8 bits is close: best 4-bit 9.2% (S), 5.4% (B), 3.7% (L); best 6-bit 1.8%, 1.0%, 0.8%. Core ML lin8:all improves with size: 0.91% S, 0.68% B, 0.36% L (iBims, GPU), and H+ 0.26% on iBims so far.
 - Two results looked wrong: pal4g16:all on the GPU is far worse than per-tensor pal4 (B 346% vs 26%, L 5280%), and lin8:all on the Neural Engine is broken for B (non-finite on iBims) and L (63 to 104%) while fine on the GPU. New shallowend.diag_units runs one package on CPU, GPU and ANE for the first 10 iBims items, CPU as arbiter. Results (inverse-depth AbsRel vs torch CPU FP32):

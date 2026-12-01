@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 3 round 2 (supervised, resumable), chosen from the round 1 screening (notebook, 2026-12-01 07:30 IST).
+# Phase 3 round 2 (supervised, resumable), chosen from the round 1 screening (notebook, 2026-12-01 07:10 IST).
 #   1. Confirmation on the full evaluation splits (100 iBims-1, 200 KITTI) against ground truth, for the recipes that
 #      were lossless on the floor splits and for the matched-size question: is a compressed bigger model better than
 #      an uncompressed smaller one of about the same package size (L 4 bit ~ B FP16, H+ 4 bit < L FP16, B 4 bit ~ S FP16)?
