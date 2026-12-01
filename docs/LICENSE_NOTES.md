@@ -103,3 +103,12 @@ not endorsed by Apple", no Apple logos, and "for non-commercial scientific resea
 The mlx-vlm float16 patch (`upstream/mlx-vlm/`) is our own MLX code implementing the idea of Apple's exporter
 rescaling (no Apple code copied), so it carries mlx-vlm's license, not Apple's sample-code notice; its description
 credits Apple's exporter for the approach.
+
+## Release as approved after round 2 (2026-12-01)
+
+Round 2 changed the plan (S and B MLX w8g32 are outside the spread on iBims-1 on the full test set; H+ and L MLX
+w8g64 are within on both). Shubham approved: H+ MLX w8g64 and L Core ML lin8 now; L MLX w8g64 (fp16s, needs the
+mlx-vlm float16 patch to reproduce) after PR #2864 is merged; S and B dropped; the results dataset after Phase 4.
+Cards are generated from the result files by `shallowend/release_cards.py` (copies in `docs/release/`); the
+artifacts are built and verified by `shallowend/release_mlx.py` (reload with stock mlx-vlm, bitwise) and by byte
+copies with checksums for Core ML (`results/release/`).
