@@ -7,7 +7,7 @@ Quantization recipes (Phase 3) apply ``mlx.nn.quantize`` to selected linear laye
 
 ``fp16s`` ("FP16-safe") is fp16 with the encoder's residual stream divided by a power of two first, the same idea as
 Apple's Core ML exporter (demo/export/fp16.py), written here for the MLX port: everything that writes the residual
-stream is divided by d (patch embedding, prefix tokens, both layer-scale gammas), each block's two LayerNorm eps by d^2
+stream is divided by d (patch embedding, prefix tokens, each block's attention and MLP output projections), each block's two LayerNorm eps by d^2
 (LayerNorm is otherwise invariant to the scale), and each reassemble projection, which reads the stream, is multiplied
 by d. In exact arithmetic the inverse depth is unchanged. d is the smallest power of two that brings the FP32 peak
 entering any block norm on calibration frames (public clips, disjoint from evaluation) down to 2^14, as in Apple's
@@ -66,9 +66,12 @@ def divide_residual_stream(model, d: float) -> None:
     if "bias" in enc.patch_embed.proj:
         enc.patch_embed.proj.bias = enc.patch_embed.proj.bias / d
     for block in enc.blocks:
-        assert block.layer_scale, "the rescaling assumes DINOv3 blocks with layer scale"
-        block.gamma_1 = block.gamma_1 / d
-        block.gamma_2 = block.gamma_2 / d
+        # The writers are the attention and MLP output projections (as in Apple's exporter); dividing their weights
+        # keeps small layer-scale gammas out of FP16's subnormal range.
+        for writer in (block.attn.proj, block.mlp.fc2):
+            writer.weight = writer.weight / d
+            if "bias" in writer:
+                writer.bias = writer.bias / d
         block.norm1.eps = block.norm1.eps / d**2
         block.norm2.eps = block.norm2.eps / d**2
     for layers in enc.reassemble:
