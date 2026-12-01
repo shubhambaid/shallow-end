@@ -44,3 +44,9 @@ MLX 0.32.5):
 The same rescaling with a divisor fitted on other images (8 for L, 4 for H+), on 50 iBims-1 and 50 KITTI images:
 L 0.029% and 0.042%, H+ 0.024% and 0.037%; for comparison, bfloat16 is 0.45% (L, iBims-1). Per-image results:
 https://github.com/shubhambaid/shallow-end (results/phase2-mlx-fp16s).
+
+## Proposed update (2026-12-01, not pushed; waiting for Shubham's yes)
+
+Second commit, [0002-depth_pro_2-average-cross-frame-prefix-tokens-in-float32.patch](0002-depth_pro_2-average-cross-frame-prefix-tokens-in-float32.patch). Comment to post with it:
+
+> Follow-up: with this branch, `to_float16()` still returned NaN for video at the default settings (buffered, window 16). The cause is separate from the residual stream: before each cross-frame block the encoder averages the frames' prefix tokens (CLS and registers) with `prefix.mean(axis=0)` in the model's dtype, and the unbuffered cache does the same over its ring. Those tokens carry the stream's largest activations (about 13,600 for B, before any divisor), so the float16 sum over 16 frames overflows although every token is in range; plain float16 B gave NaN for every pixel of every frame at the default video settings. The second commit takes both means in float32 and casts back (float32 models are unchanged) and adds `test_depth_pro_2_float16_prefix_pooling_does_not_overflow`, which fails without the change. All 9 `depth_pro_2` tests pass. On Apple's weights, 16 frames of a public street clip at the default video settings: B 0.059% and L 0.053% mean relative difference from float32, no non-finite values.

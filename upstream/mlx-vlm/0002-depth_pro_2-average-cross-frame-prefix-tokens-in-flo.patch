@@ -1,0 +1,80 @@
+From e2ec0f1792b3656e2e83800cee3f79ec8eab8413 Mon Sep 17 00:00:00 2001
+From: Shubham Baid <27733230+shubhambaid@users.noreply.github.com>
+Date: Tue, 1 Dec 2026 12:05:34 +0530
+Subject: [PATCH] depth_pro_2: average cross-frame prefix tokens in float32
+
+In a multi-frame window the encoder averages each frame's prefix tokens
+(CLS and registers) before a cross-frame block, in the model's dtype. Those
+tokens carry the largest activations in the residual stream, so in float16
+the sum over the window overflows even when every token is in range: at the
+default video settings (buffered, window 16) every output of B is NaN, and
+in the unbuffered cache four frames are enough at H+. Take both means in
+float32 and cast back; float32 models are unchanged.
+---
+ mlx_vlm/models/depth_pro_2/encoder.py   | 10 ++++++++--
+ mlx_vlm/tests/test_extraction_models.py | 21 +++++++++++++++++++++
+ 2 files changed, 29 insertions(+), 2 deletions(-)
+
+diff --git a/mlx_vlm/models/depth_pro_2/encoder.py b/mlx_vlm/models/depth_pro_2/encoder.py
+index ef0e9c6f..d42848ff 100644
+--- a/mlx_vlm/models/depth_pro_2/encoder.py
++++ b/mlx_vlm/models/depth_pro_2/encoder.py
+@@ -113,7 +113,9 @@ class CrossFrameCache:
+         slot = seen % self.window
+         count = min(seen + 1, self.window)
+         prefixes[slot] = prefix
+-        pooled = prefixes[:count].mean(axis=0)
++        # Prefix tokens carry the stream's largest activations; average them in
++        # float32 so a float16 sum over the ring cannot overflow.
++        pooled = prefixes[:count].astype(mx.float32).mean(axis=0).astype(prefix.dtype)
+         _, pooled_key, pooled_value = block.attn.project(block.norm1(pooled), None)
+ 
+         patches = key.shape[2]
+@@ -194,7 +196,11 @@ class DINOv3Trunk(nn.Module):
+                 elif independent or frames == 1:
+                     patches = block(tokens, rope)[:, PREFIX_TOKENS:]
+                 else:
+-                    pooled = prefix.mean(axis=0, keepdims=True)
++                    pooled = (
++                        prefix.astype(mx.float32)
++                        .mean(axis=0, keepdims=True)
++                        .astype(prefix.dtype)
++                    )
+                     joint = mx.concatenate(
+                         [pooled, patches.reshape(1, -1, dim)], axis=1
+                     )
+diff --git a/mlx_vlm/tests/test_extraction_models.py b/mlx_vlm/tests/test_extraction_models.py
+index ae610040..8f133ae9 100644
+--- a/mlx_vlm/tests/test_extraction_models.py
++++ b/mlx_vlm/tests/test_extraction_models.py
+@@ -2235,6 +2235,27 @@ def test_depth_pro_2_to_float16_uses_the_backbone_divisor():
+         model.to_float16()
+ 
+ 
++def test_depth_pro_2_float16_prefix_pooling_does_not_overflow():
++    from mlx_vlm.models.depth_pro_2.encoder import CrossFrameCache
++
++    model = _extraction_model("depth_pro_2")
++    encoder = model.encoder
++    assert encoder.cross_frame_blocks
++    encoder.set_dtype(mx.float16)
++    # Prefix tokens a third of float16's largest value: their sum over four
++    # frames overflows float16, their mean does not.
++    encoder.cls_token = mx.full(encoder.cls_token.shape, 20000.0, mx.float16)
++    encoder.reg_token = mx.full(encoder.reg_token.shape, 20000.0, mx.float16)
++    mx.random.seed(0)
++    frames = mx.random.normal((4, 64, 96, 3)).astype(mx.float16)
++    features, _ = encoder.encode(frames)
++    assert all(mx.isfinite(feature).all().item() for feature in features)
++    cache = CrossFrameCache(4)
++    for frame in frames:
++        features, _ = encoder.encode(frame[None], cache=cache)
++    assert all(mx.isfinite(feature).all().item() for feature in features)
++
++
+ def test_video_depth_anything_rejects_unknown_encoder():
+     from mlx_vlm.models.video_depth_anything import ModelConfig
+ 
+-- 
+2.56.0
+
