@@ -6,8 +6,9 @@
 
 Needs only coremltools and numpy. The input is a deterministic synthetic image, so no dataset is involved. The FP16
 package is Apple's Depth Pro 2 B exported with Apple's own exporter (see README.md). For each compute unit the script
-prints the mean relative difference of the output (inverse depth) from the same package on CPU_ONLY. The CPU result is
-the arbiter: the compressed file's own error is what CPU_ONLY shows; anything far beyond it is the unit's kernel.
+prints the mean relative difference of the output (inverse depth) of the uncompressed and the compressed package from
+the uncompressed package on CPU_ONLY, and of the compressed from the uncompressed package on the same unit. The CPU
+result is the arbiter: the compressed file's own error is what CPU_ONLY shows; anything far beyond it is the kernel.
 """
 
 from __future__ import annotations
@@ -86,12 +87,13 @@ def main() -> None:
     x = synthetic_image(shape[-2], shape[-1])
     print(f"{len(names)} weights compressed with {mode}; input {inp} {shape}")
     ref = run(src, "CPU_ONLY", inp, x)
-    rel = lambda a: float(np.mean(np.abs(a - ref) / np.maximum(np.abs(ref), 1e-6)))
-    print(f"{'compute units':<14} {'FP16 package':>14} {'compressed':>14}   (mean |out - FP16 on CPU_ONLY| / |FP16 on CPU_ONLY|)")
+    rel = lambda a, b: float(np.mean(np.abs(a - b) / np.maximum(np.abs(b), 1e-6)))
+    print("mean relative difference of the output (inverse depth)")
+    print(f"{'compute units':<14} {'FP16 vs FP16 on CPU':>20} {'compressed vs FP16 on CPU':>26} {'compressed vs FP16 on same unit':>32}")
     for u in UNITS:
         a, b = run(src, u, inp, x), run(dst, u, inp, x)
         fin = "" if np.isfinite(b).all() else f"   non-finite: {float((~np.isfinite(b)).mean()):.3f} of outputs"
-        print(f"{u:<14} {rel(a):>14.6f} {rel(b):>14.6f}{fin}")
+        print(f"{u:<14} {rel(a, ref):>20.4f} {rel(b, ref):>26.4f} {rel(b, a):>32.4f}{fin}")
     shutil.rmtree(tmp)
 
 
