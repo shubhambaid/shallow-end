@@ -1,4 +1,4 @@
-# Draft issues (not filed; waiting for Shubham's yes)
+# Core ML issues (filed 2026-12-01: apple/coremltools#2932 and #2933)
 
 Two reports for apple/coremltools. The first is about the Core ML runtime's kernels, so it may also belong in
 Feedback Assistant (Core ML framework); the coremltools tracker is where compression problems are usually raised.

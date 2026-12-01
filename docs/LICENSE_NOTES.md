@@ -83,7 +83,7 @@ Apple's notice; we may not use Apple's name or marks to endorse or promote deriv
 the package pinned from GitHub rather than vendoring it. Any exporter code we adapt keeps Apple's copyright header,
 and the file says what we changed.
 
-## Proposed release (2026-12-01; nothing uploaded until round 2 confirms it and Shubham says yes)
+## Proposed release (2026-12-01; approved by Shubham on 2026-12-01; upload only what round 2 confirms, any change to this plan goes back to him)
 
 Gate: each weight artifact must be within (or indistinguishable from) the deployment spread on the **full** test
 sets in round 2 (`results/summary/phase3_confirm_pairs.csv`), not only on the 50-image floor screening.

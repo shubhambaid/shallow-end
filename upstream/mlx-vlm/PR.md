@@ -1,4 +1,4 @@
-# Draft PR for Blaizzy/mlx-vlm (not opened; waiting for Shubham's yes)
+# mlx-vlm PR (opened 2026-12-01: https://github.com/Neywa-Labs/mlx-vlm/pull/2864; the repo moved from Blaizzy to Neywa-Labs)
 
 Patch: [0001-depth_pro_2-float16-without-overflow-for-L-and-H-res.patch](0001-depth_pro_2-float16-without-overflow-for-L-and-H-res.patch),
 against `c745aa7` (main, 2026-12-01). Apply with `git am`.
