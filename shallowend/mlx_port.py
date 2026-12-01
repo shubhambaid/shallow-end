@@ -4,6 +4,14 @@ Precision follows Apple's PyTorch policy as closely as MLX allows (MLX has no au
 weights' dtype): ``fp32`` everything in float32; ``bf16`` / ``fp16`` the encoder, reassemble and decoder in that dtype,
 the inverse-depth head and the FOV head in float32 (the FOV trunk in the reduced dtype, as under autocast).
 Quantization recipes (Phase 3) apply ``mlx.nn.quantize`` to selected linear layers on top.
+
+``fp16s`` ("FP16-safe") is fp16 with the encoder's residual stream divided by a power of two first, the same idea as
+Apple's Core ML exporter (demo/export/fp16.py), written here for the MLX port: everything that writes the residual
+stream is divided by d (patch embedding, prefix tokens, both layer-scale gammas), each block's two LayerNorm eps by d^2
+(LayerNorm is otherwise invariant to the scale), and each reassemble projection, which reads the stream, is multiplied
+by d. In exact arithmetic the inverse depth is unchanged. d is the smallest power of two that brings the FP32 peak
+entering any block norm on calibration frames (public clips, disjoint from evaluation) down to 2^14, as in Apple's
+exporter. Without it, L overflows FP16 in its first encoder block.
 """
 
 from __future__ import annotations
@@ -21,7 +29,86 @@ CFG = json.loads((REPO / "configs/models.json").read_text())
 DTYPES = {"fp32": mx.float32, "bf16": mx.bfloat16, "fp16": mx.float16}
 
 
+FP16_TARGET_PEAK = 2.0**14
+
+
+def residual_peak(model, frames: list[np.ndarray]) -> float:
+    """Largest |x| entering any encoder block norm (norm1 or norm2) over ``frames`` (RGB uint8), single-frame path."""
+    from mlx_vlm.models.depth_pro_2.encoder import PREFIX_TOKENS, rotary_embeddings
+
+    enc, peak = model.encoder, 0.0
+    for rgb in frames:
+        x = normalize(rgb)[None]
+        h, w = x.shape[1:3]
+        ph, pw = -h % 32, -w % 32
+        if ph or pw:
+            x = mx.pad(x, ((0, 0), (0, ph), (0, pw), (0, 0)), mode="edge")
+        patches = enc.patch_embed(x.astype(enc.patch_embed.proj.weight.dtype))
+        _, gh, gw, dim = patches.shape
+        tokens = mx.concatenate([enc.cls_token, enc.reg_token, patches.reshape(1, -1, dim)], axis=1)
+        rope = rotary_embeddings(gh, gw, enc.head_dim)
+        for i, block in enumerate(enc.blocks):
+            x1 = tokens + block.gamma_1 * block.attn.attend(*block.attn.project(block.norm1(tokens), rope))
+            x2 = x1 + block.gamma_2 * block.mlp(block.norm2(x1))
+            mx.eval(x1, x2)
+            peak = max(peak, float(mx.abs(tokens).max()), float(mx.abs(x1).max()))
+            tokens = mx.concatenate([tokens[:, :PREFIX_TOKENS], x2[:, PREFIX_TOKENS:]], axis=1) \
+                if i in enc.cross_frame_blocks else x2
+    return peak
+
+
+def divide_residual_stream(model, d: float) -> None:
+    """Divide the encoder's residual stream by ``d`` (see the module docstring); the output is unchanged."""
+    enc = model.encoder
+    enc.cls_token = enc.cls_token / d
+    enc.reg_token = enc.reg_token / d
+    enc.patch_embed.proj.weight = enc.patch_embed.proj.weight / d
+    if "bias" in enc.patch_embed.proj:
+        enc.patch_embed.proj.bias = enc.patch_embed.proj.bias / d
+    for block in enc.blocks:
+        assert block.layer_scale, "the rescaling assumes DINOv3 blocks with layer scale"
+        block.gamma_1 = block.gamma_1 / d
+        block.gamma_2 = block.gamma_2 / d
+        block.norm1.eps = block.norm1.eps / d**2
+        block.norm2.eps = block.norm2.eps / d**2
+    for layers in enc.reassemble:
+        layers[0].weight = layers[0].weight * d
+
+
+def fp16_divisor(size: str, model=None) -> tuple[float, float]:
+    """(divisor, FP32 peak) for ``size``, fitted on the calibration frames."""
+    import math
+
+    from .coreml_quant import calibration_frames
+
+    model = model or load_mlx(size, "fp32")
+    frames = [(f["frame"][0].transpose(1, 2, 0).astype(np.float32) * 255).round().astype(np.uint8)
+              for f in calibration_frames(480, 640, n=6)]
+    peak = residual_peak(model, frames)
+    return 2.0 ** max(0, math.ceil(math.log2(peak / FP16_TARGET_PEAK))), peak
+
+
 def load_mlx(size: str, precision: str = "fp32"):
+    if precision == "fp16s":
+        model = load_mlx(size, "fp32")
+        d, peak = fp16_divisor(size, model)
+        divide_residual_stream(model, d)
+        cast(model, mx.float16)
+        model.fp16_divisor, model.fp32_peak = d, peak
+        print(f"fp16s: FP32 peak {peak:.0f}, residual divisor {d:g}", flush=True)
+        return model
+    return _load(size, precision)
+
+
+def cast(model, dt) -> None:
+    model.encoder.set_dtype(dt)
+    model.decoder.set_dtype(dt)
+    if model.fov is not None and hasattr(model.fov, "trunk"):
+        model.fov.trunk.set_dtype(dt)
+    mx.eval(model.parameters())
+
+
+def _load(size: str, precision: str = "fp32"):
     from mlx_vlm.models.depth_pro_2.config import ModelConfig
     from mlx_vlm.models.depth_pro_2.depth_pro_2 import Model
 
@@ -34,11 +121,7 @@ def load_mlx(size: str, precision: str = "fp32"):
     model = Model(config)
     model.load_weights(list(model.sanitize(weights).items()), strict=True)
     if precision != "fp32":
-        dt = DTYPES[precision]
-        model.encoder.set_dtype(dt)
-        model.decoder.set_dtype(dt)
-        if model.fov is not None and hasattr(model.fov, "trunk"):
-            model.fov.trunk.set_dtype(dt)
+        cast(model, DTYPES[precision])
     mx.eval(model.parameters())
     return model
 
