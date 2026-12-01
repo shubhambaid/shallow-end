@@ -241,6 +241,17 @@ def main() -> None:
     t0 = time.perf_counter()
     invs = run_variant(a, src["frames"], f_px)
     secs = time.perf_counter() - t0
+    bad = [float((~np.isfinite(i)).mean()) for i in invs]
+    if any(bad):
+        # A result, not a crash: the variant produced NaN or inf (e.g. an FP16 overflow). Record where and how much;
+        # the metrics need finite depth, so they are not computed.
+        res = {"n_frames": len(invs), "seconds": secs, "f_px": f_px, "nonfinite_fraction": float(np.mean(bad)),
+               "nonfinite_frames": [k for k, b in enumerate(bad) if b], "nonfinite_per_frame": bad}
+        write_result(out, {**stamp(experiment=a.group, source=a.source, variant=vid), "status": "nonfinite_output",
+                           "config": {k: v for k, v in vars(a).items()}, "reference_variant": variant_id(ref_a),
+                           "is_reference": is_ref, "results": res})
+        print(src_id, vid, f"NONFINITE output: {np.mean(bad):.4f} of pixels, frames {res['nonfinite_frames']}", flush=True)
+        return
     res = {"n_frames": len(invs), "seconds": secs, "f_px": f_px, **temporal_metrics(src, invs, f_px)}
     if a.source == "clip/fixed_crosswalk":
         depth_stack = np.stack([metrics.depth_from_inverse(i, f_px) for i in invs])

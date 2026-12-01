@@ -158,7 +158,9 @@ def video_rows() -> list[dict]:
                      "flicker_std_median": r.get("flicker_std_median"),
                      "fidelity_absrel_inv": (r.get("fidelity_to_ref") or {}).get("absrel_inv"),
                      "baseline_absrel_inv": (r.get("fidelity_to_baseline") or {}).get("absrel_inv"),
-                     "seconds": r.get("seconds"), "n_frames": r.get("n_frames"), "git_commit": d["git_commit"][:12]})
+                     "seconds": r.get("seconds"), "n_frames": r.get("n_frames"),
+                     "status": d.get("status", "ok"), "nonfinite_fraction": r.get("nonfinite_fraction", 0.0),
+                     "git_commit": d["git_commit"][:12]})
     return rows
 
 
