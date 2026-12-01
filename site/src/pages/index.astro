@@ -170,8 +170,12 @@ if (gapRows && refOf("S", "ibims") && bigOf("ibims")) tldr.push(`<strong>At full
   the widest gap is ${where(gapRows[0])}); S to ${sz(bigOf("ibims").size)} is ${n("diff", [C(bigOf("ibims"), d1), C(refOf("S", "ibims"), d1)], "pts0")} points on iBims-1.`);
 if (benchBy.length && benchBy.every((b) => b.ref)) tldr.push(`<strong>${andList(bestBackends)} ${bestBackends.length > 1 ? "are" : "is"} the fastest way to run it</strong>
   at full precision, per 640x480 frame on an M4 Pro: ${benchBy.map((b) => `${sz(b.z)} ${ms(b.best)} on ${pathName(b.best)}, ${faster(b.best, b.ref)} faster than PyTorch FP32 on the GPU (${ms(b.ref)})`).join("; ")}.`);
+const fp16sOver = mlxPairs.filter((r) => r.precision === "fp16s" && mlxOverflow.includes(sz(r.size)) && r.absrel_inv > 0);
 if (mlxOverflow.length) tldr.push(`<strong>Plain FP16 is not always safe.</strong> In the MLX port, ${andList(mlxOverflow)} overflows FP16 in its first encoder block and
-  outputs nothing but NaN. Apple's Core ML export rescales activations to avoid exactly this.`);
+  outputs nothing but NaN. Apple's Core ML export avoids this by dividing the encoder's residual stream by a power of two.${fp16sOver.length ? ` The same
+  rescaling, written for MLX, makes ${andList([...new Set(fp16sOver.map((r) => sz(r.size)))])} at FP16 differ from FP32 by at most
+  ${n("max", fp16sOver.map((r) => C(r, "absrel_inv")), "pct2")} on the floor images, against ${n("min", mlxOf("bf16").filter((r) => fp16sOver.some((f) => f.size === r.size)).map((r) => C(r, "absrel_inv")), "pct2")}
+  or more for bf16. The MLX patch is in the repository (upstream/mlx-vlm).` : ""}`);
 if (byRecipe.length) tldr.push(`<strong>Compression reaches the deployment spread only at 8 bits.</strong> Of ${n("count", byRecipe.map((g) => R(g[0])), "int")}
   recipe and size combinations screened on ${andList(p3Sizes.map(sz))}, ${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} are within the spread on both datasets`
   : "none is clearly within the spread on both datasets"}${reach.length ? `; ${n("count", reach.map((g) => R(g[0])), "int")} are within it on one and indistinguishable from it on the other:
