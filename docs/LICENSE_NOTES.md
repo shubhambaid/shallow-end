@@ -82,3 +82,24 @@ Permissive. We may use, reproduce, modify and redistribute it. If we redistribut
 Apple's notice; we may not use Apple's name or marks to endorse or promote derived products. Shallow End installs
 the package pinned from GitHub rather than vendoring it. Any exporter code we adapt keeps Apple's copyright header,
 and the file says what we changed.
+
+## Proposed release (2026-12-01; nothing uploaded until round 2 confirms it and Shubham says yes)
+
+Gate: each weight artifact must be within (or indistinguishable from) the deployment spread on the **full** test
+sets in round 2 (`results/summary/phase3_confirm_pairs.csv`), not only on the 50-image floor screening.
+
+| Artifact | What it is | Card must say |
+|---|---|---|
+| `shubhambaid/shallow-end-results` (dataset) | `results/` as published here: summary CSVs, per-item JSON, provenance; no weights, no images | Apache 2.0 for our files; dataset licenses for the evaluation sets; the exact Apple notice where model names appear |
+| `shubhambaid/shallowend-dp2-s-mlx-w8g32` | MLX, Depth Pro 2 S, encoder linear layers at 8 bits in groups of 32 (`mlx.nn.quantize`), on the FP16 port; decoder, head and focal estimator unquantized | the modifications (port: mlx-vlm 0.8.1 at its revision; FP16 cast; which layers are quantized and how), fidelity and GT numbers with their subsets, research use only |
+| `shubhambaid/shallowend-dp2-b-mlx-w8g32` | same for B | same |
+| `shubhambaid/shallowend-dp2-l-coreml-lin8` | Core ML, Depth Pro 2 L at 480x640 and 352x1216, every model weight int8 linear per channel (coremltools 9.0), from Apple's exporter output (unmodified exporter, pinned commit) | the modifications; **a warning to load it with `CPU_AND_GPU` (or `CPU_ONLY`): on the Neural Engine (`CPU_AND_NE`, and therefore `ALL`) its output is wrong (60% off on our check)**; research use only |
+
+Every weight repo ships: `LICENSE` (Apple's `LICENSE_MODEL`, byte-identical), the exact notice "Apple Machine
+Learning Research Model is licensed under the Apple Machine Learning Research Model License Agreement.", a
+"Modifications" section listing every change from Apple's release, "Unofficial; derived from Apple's Depth Pro 2;
+not endorsed by Apple", no Apple logos, and "for non-commercial scientific research only".
+
+The mlx-vlm float16 patch (`upstream/mlx-vlm/`) is our own MLX code implementing the idea of Apple's exporter
+rescaling (no Apple code copied), so it carries mlx-vlm's license, not Apple's sample-code notice; its description
+credits Apple's exporter for the approach.
