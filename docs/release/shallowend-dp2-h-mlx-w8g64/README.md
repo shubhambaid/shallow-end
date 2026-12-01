@@ -34,11 +34,14 @@ depth_m = result["depth"]
 
 The weights are already float16 and quantized: do not call `model.to_float16()` on top.
 
-**Video.** In released mlx-vlm, float16 video at the default settings returns NaN for this size: before each
-cross-frame block the encoder averages the frames' prefix tokens in float16, and for H+ that sum
-overflows (already over 4 frames). The fix (average in float32) is
-[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864); until it is merged, use this checkpoint for
-single images, or apply that change. Single images are not affected.
+**Use it for single images; float16 video with H+ is not reliable yet.** Two separate float16
+overflows appear only with several frames. (1) In released mlx-vlm, before each cross-frame block the encoder
+averages the frames' prefix tokens in float16, and for H+ that sum overflows already over 4 frames, so
+every output is NaN; the fix (average in float32) is
+[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). (2) Even with that fix, on one Sintel scene
+(ambush_2) the deepest encoder features grow over the frames (about 34,000 to 51,000) and the float16 decoder overflows
+from the ninth frame on, leaving 4 to 14% of those frames' pixels NaN; float32 is clean on the same frames. Single
+images are not affected by either.
 
 ## Results
 
