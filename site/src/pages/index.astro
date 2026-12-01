@@ -1,113 +1,269 @@
 ---
+// Every number in the prose is made by n()/v1() from src/lib/num.js, which records its source rows; after the build,
+// scripts/check_site_numbers.py recomputes each one from results/ and fails on any digit it cannot account for.
 import "../styles/global.css";
 import Chart from "../components/Chart.astro";
+import DataTable from "../components/DataTable.astro";
 import site from "../data/site.json";
+import { C, J, R, n, v1 } from "../lib/num.js";
 
 const repo = "https://github.com/shubhambaid/shallow-end";
 const S = site.summary ?? {};
-const pct = (v, d = 2) => (v === null || v === undefined || !isFinite(v) ? "n/a" : `${(100 * v).toFixed(d)}%`);
-const sci = (v) => (v === null || v === undefined || !isFinite(v) ? "n/a" : v.toExponential(1));
-const arch = site.architecture;
-const params = arch ? Object.fromEntries(Object.entries(arch).map(([k, v]) => [k, (v.params_depth_model / 1e6).toFixed(0)])) : {};
+const sz = (z) => (z === "H" ? "H+" : z);
+const DS = { ibims: "iBims-1", kitti: "KITTI", sintel: "Sintel" };
+const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const argmax = (rows, col) => rows.reduce((a, r) => (r[col] > a[col] ? r : a));
+const argmin = (rows, col) => rows.reduce((a, r) => (r[col] < a[col] ? r : a));
+const SIZES = ["S", "B", "L", "H"];
+const where = (r) => `${sz(r.size)}, ${DS[r.dataset]}`;
+
+// ---- Phase 0: the floor (50 iBims-1 + 50 KITTI floor images) -------------------------------------------------------
 const floor = S.floor ?? [];
-const sizesIn = (rows) => ["S", "B", "L", "H"].filter((s) => rows.some((r) => r.size === s)).map((s) => (s === "H" ? "H+" : s));
+const fp = (pair) => floor.filter((r) => r.pair === pair);
+const floorN = Object.fromEntries(["ibims", "kitti"].map((d) => [d, floor.find((r) => r.dataset === d)]).filter(([, r]) => r)
+  .map(([d, r]) => [d, v1(C(r, "n"), "int")]));
 const repeats = floor.filter((r) => ["c", "c2", "d2"].includes(r.pair));
 const allRepeatsBitwise = repeats.length > 0 && repeats.every((r) => r.bitwise_equal_fraction === 1);
-const deviceFloor = floor.filter((r) => r.pair === "a").map((r) => r["net.absrel_inv"]);
-const gpu = floor.filter((r) => r.pair === "d_gpu").map((r) => r["net.absrel_inv"]);
-const cpuOnly = floor.filter((r) => r.pair === "d_cpu").map((r) => r["net.absrel_inv"]);
+const pairA = fp("a"), cpuRows = fp("d_cpu"), gpuRows = fp("d_gpu");
+const spreadPaths = floor.filter((r) => ["b", "d_gpu", "d_ane"].includes(r.pair));
 const spread = S.deployment_spread ?? [];
-const diag = site.cpuDiagnostic ?? [];
-const apple = site.applePackage ?? [];
-const mlxv = site.mlxValidate ?? [];
-// Phase 0 is complete only when every size has its last pair (d_all) on both datasets.
-const floorComplete = ["S", "B", "L", "H"].every((z) => ["ibims", "kitti"].every((d) =>
-  floor.some((r) => r.size === z && r.dataset === d && r.pair === "d_all")));
-const phases = [
-  ["0 Noise floor", floorComplete, floorComplete ? "" : `${sizesIn(floor).join(" ")} so far`],
-  ["1 Backends", (S.phase1_eval ?? []).length > 0, ""],
-  ["2 MLX", mlxv.length > 0, ""],
-  ["3 Compression", (S.phase3_coreml ?? []).length + (S.phase3_mlx ?? []).length > 0, ""],
-  ["4 Video", (S.phase4_video ?? []).length > 0, ""],
-];
-const floorCols = [["size", "Size"], ["dataset", "Data"], ["pair", "Pair"], ["description", "Comparison"],
+const floorComplete = SIZES.every((z) => ["ibims", "kitti"].every((d) => floor.some((r) => r.size === z && r.dataset === d && r.pair === "d_all")));
+const floorCols = [["size", "Size"], ["dataset", "Data"], ["pair", "Pair"], ["description", "Comparison"], ["n", "n"],
   ["bitwise_equal_fraction", "Bitwise", 2], ["net.absrel_inv", "AbsRel_inv", 6], ["net.delta_1.01", "δ<1.01", 4],
   ["net.edge_f1_vs_ref", "Edge F1", 4], ["paired.gt_focal.delta1", "Δ δ1 (GT f)", 4]];
-const clipsCredit = Object.entries(site.clips ?? {});
-// Phase 1: full-precision paths against ground truth.
+const spreadCols = [["size", "Size"], ["dataset", "Data"], ["absrel_inv_hi", "Deployment spread (upper 95% bound)", 6],
+  ["measurement_floor", "Device floor (upper bound)", 6]];
+// The CPU diagnostic (shallowend diag_cpu): the first N items of a floor split, FP16 and FP32-compute packages.
+const diag = site.cpuDiagnostic ?? [];
+const diagN = diag.length && diag.every((d) => d.n_items === diag[0].n_items) ? v1(J(diag[0], ["n_items"]), "int") : null;
+const diagRows = diag.map((d) => ({ size: d.size, dataset: d.dataset, n: d.n_items, __f: d.__f,
+  ...Object.fromEntries(Object.entries(d.results).map(([k, v]) => [k, v.absrel_inv])) }));
+const diagCols = [["size", "Size"], ["dataset", "Data"], ["n", "n"], ["fp16_pkg/CPU_ONLY", "FP16 package, CPU", 6],
+  ["fp16_pkg/CPU_AND_GPU", "FP16 package, GPU", 6], ["fp32_pkg/CPU_ONLY", "FP32 compute, CPU", 6], ["fp32_pkg/CPU_AND_GPU", "FP32 compute, GPU", 6]];
+const floorOf = (z, d, pair) => floor.find((r) => r.size === z && r.dataset === d && r.pair === pair);
+const apple = [...(site.applePackage ?? [])].sort((a, b) => ["S", "B", "L", "H"].indexOf(a.size) - ["S", "B", "L", "H"].indexOf(b.size));
+const mlxv = site.mlxValidate ?? [];
+const arch = site.architecture;
+
+// ---- Phase 1: full-precision paths against ground truth (full evaluation splits) -----------------------------------
 const ev = S.phase1_eval ?? [];
-const evKey = (r) => `${r.size}|${r.dataset}`;
-const groups = Object.values(Object.groupBy ? Object.groupBy(ev, evKey) : ev.reduce((a, r) => ((a[evKey(r)] ??= []).push(r), a), {}));
-const d1 = (r) => r["gt_focal.delta1"];
-// Largest delta1 gap between paths for the same size and data, Core ML CPU left out (it is the known outlier).
-const pathGap = groups.length ? Math.max(...groups.map((g) => { const v = g.filter((r) => r.compute_units !== "cpu").map(d1); return Math.max(...v) - Math.min(...v); })) : null;
+const d1 = "gt_focal.delta1";
+const groups = Object.values(ev.reduce((a, r) => ((a[`${r.size}|${r.dataset}`] ??= []).push(r), a), {}));
+// The (size, dataset) whose paths spread furthest in delta1, Core ML on the CPU left out (the known outlier).
+const gapRows = groups.map((g) => g.filter((r) => r.compute_units !== "cpu")).filter((g) => g.length > 1)
+  .map((g) => [argmax(g, d1), argmin(g, d1)]).reduce((a, p) => (!a || p[0][d1] - p[1][d1] > a[0][d1] - a[1][d1] ? p : a), null);
 const refOf = (z, ds) => ev.find((r) => r.size === z && r.dataset === ds && r.backend === "torch" && r.precision === "fp32");
-const cpuDrops = ev.filter((r) => r.compute_units === "cpu" && r.dataset === "kitti" && refOf(r.size, "kitti"))
-  .map((r) => ({ size: r.size, drop: d1(refOf(r.size, "kitti")) - d1(r) }));
-const sizeGapOf = (ds) => { const s = refOf("S", ds), big = ["H", "L"].map((z) => refOf(z, ds)).find(Boolean);
-  return s && big ? { big: big.size === "H" ? "H+" : big.size, gap: d1(big) - d1(s), s: d1(s), b: d1(big) } : null; };
-const focalErr = Object.fromEntries(["ibims", "kitti", "sintel"].map((ds) => [ds, refOf("S", ds)?.focal_rel_err]));
+const bigOf = (ds) => ["H", "L"].map((z) => refOf(z, ds)).find(Boolean);
+const cpuDrops = ev.filter((r) => r.compute_units === "cpu" && r.dataset === "kitti" && refOf(r.size, "kitti"));
+const evN = Object.fromEntries(["ibims", "kitti", "sintel"].map((d) => [d, ev.find((r) => r.dataset === d)]).filter(([, r]) => r)
+  .map(([d, r]) => [d, v1(C(r, "n"), "int")]));
 const evCols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], ["precision", "Precision"], ["compute_units", "Units"],
   ["n", "n"], ["gt_focal.delta1", "δ1 (true f)", 4], ["gt_focal.abs_rel", "AbsRel (true f)", 4], ["pred_focal.delta1", "δ1 (pred f)", 4],
   ["aligned.affine_delta1", "δ1 (affine)", 4], ["focal_rel_err", "Focal err", 4]];
 const bench = (S.phase1_bench ?? []).filter((r) => r.hw === "480x640");
 const pathName = (r) => r.backend === "torch" ? `PyTorch ${r.device === "cpu" ? "CPU" : "GPU"} ${r.precision === "fp32" ? "FP32" : r.precision}`
   : r.backend === "mlx" ? `MLX ${r.precision === "fp32" ? "FP32" : r.precision}`
-  : ({ gpu: "Core ML GPU", ane: "Core ML Neural Engine", cpu: "Core ML CPU", all: "Core ML all units" })[r.compute_units];
-const benchBy = ["S", "B", "L", "H"].map((z) => { const rs = bench.filter((r) => r.size === z); if (!rs.length) return null;
-  const best = rs.reduce((a, r) => (r.median_ms < a.median_ms ? r : a)); const ref = rs.find((r) => r.backend === "torch" && r.device === "mps" && r.precision === "fp32");
-  const ane = rs.find((r) => r.compute_units === "ane"), gpu = rs.find((r) => r.compute_units === "gpu");
-  const mlx32 = rs.find((r) => r.backend === "mlx" && r.precision === "fp32");
-  return { z: z === "H" ? "H+" : z, best, ref, ane, gpu, mlx32 }; }).filter(Boolean);
-const speedups = benchBy.filter((b) => b.ref).map((b) => 1 - b.best.median_ms / b.ref.median_ms);
+  : ({ gpu: "Core ML on the GPU", ane: "Core ML on the Neural Engine", cpu: "Core ML on the CPU", all: "Core ML, all units" })[r.compute_units];
+const benchBy = SIZES.map((z) => { const rs = bench.filter((r) => r.size === z); if (!rs.length) return null;
+  return { z, best: argmin(rs, "median_ms"), ref: rs.find((r) => r.backend === "torch" && r.device === "mps" && r.precision === "fp32"),
+    ane: rs.find((r) => r.compute_units === "ane"), gpu: rs.find((r) => r.compute_units === "gpu"),
+    mlx32: rs.find((r) => r.backend === "mlx" && r.precision === "fp32") }; }).filter(Boolean);
 const bestBackends = [...new Set(benchBy.map((b) => (b.best.backend === "mlx" ? "MLX" : b.best.backend === "coreml" ? "Core ML" : "PyTorch")))];
-// Phase 2: MLX against the CPU FP32 reference, by precision.
-const mlxPairs = S.phase2_mlx_pairs ?? [];
-const mlxRange = (p) => { const v = mlxPairs.filter((r) => r.precision === p && r.absrel_inv > 0).map((r) => r.absrel_inv);
-  return v.length ? [Math.min(...v), Math.max(...v)] : null; };
-const mlxOverflow = [...new Set(mlxPairs.filter((r) => r.verdict_fidelity === "non finite output").map((r) => (r.size === "H" ? "H+" : r.size)))];
-const mlxFaster = benchBy.filter((b) => b.mlx32 && b.ref).map((b) => 1 - b.mlx32.median_ms / b.ref.median_ms);
+const ms = (r) => v1(C(r, "median_ms"), "ms");
+const faster = (a, b) => n("speedup", [C(a, "median_ms"), C(b, "median_ms")], "pct0");
 // "clearly": more than 5% faster than the GPU (run-to-run p90 sits within about 1% of the median).
-const aneWins = benchBy.filter((b) => b.ane && b.gpu && b.ane.median_ms < 0.95 * b.gpu.median_ms).map((b) => b.z);
+const aneWins = benchBy.filter((b) => b.ane && b.gpu && b.ane.median_ms < 0.95 * b.gpu.median_ms).map((b) => sz(b.z));
 const allNeverBest = benchBy.length > 0 && benchBy.every((b) => b.best.compute_units !== "all");
-// Phase 3: compression screening on the floor splits (50 iBims-1 + 50 KITTI). Core ML on the GPU; MLX ":all" equals
-// ":enc" for the depth map (it adds only the focal estimator), so only ":enc" counts.
-const p3c = S.phase3_coreml ?? [], p3m = S.phase3_mlx ?? [];
-const sz = (z) => (z === "H" ? "H+" : z);
-const wholeRecipe = (r) => r.backend === "mlx" ? /^w\dg\d+:enc$/.test(r.recipe) : r.compute_units === "gpu" && /^(lin8|lin4b32|pal\d(g16)?):(all|enc)$/.test(r.recipe);
-const p3 = [...p3c, ...p3m].filter(wholeRecipe);
-const p3Name = (r) => `${r.backend === "mlx" ? `MLX ${r.recipe.replace(":enc", "")}` : `Core ML ${r.recipe.replace(":all", "")}`}`;
-const okVerdict = (v) => v === "within deployment spread" || v === "not distinguishable from deployment spread";
-const byRecipe = Object.values(p3.reduce((a, r) => ((a[`${r.backend}|${r.size}|${r.recipe}`] ??= []).push(r), a), {}));
-const lossless = byRecipe.filter((g) => g.length === 2 && g.every((r) => okVerdict(r.verdict_fidelity))).map((g) => g[0])
-  .sort((a, b) => "SBLH".indexOf(a.size) - "SBLH".indexOf(b.size));
-const worst = (g) => Math.max(...g.map((r) => (r.absrel_inv > 0 ? r.absrel_inv : Infinity)));
-const bestAt = (z, b) => byRecipe.filter((g) => g[0].size === z && g.length === 2 && bits(g[0].recipe) === b)
-  .reduce((best, g) => (!best || worst(g) < worst(best) ? g : best), null);
-const p3Sizes = ["S", "B", "L", "H"].filter((z) => byRecipe.some((g) => g[0].size === z && g.length === 2));
-const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
-const best4 = p3Sizes.map((z) => ({ z, g: bestAt(z, 4) })).filter((x) => x.g);
-const best6 = p3Sizes.map((z) => ({ z, g: bestAt(z, 6) })).filter((x) => x.g);
-const lin8 = p3Sizes.map((z) => ({ z, r: p3c.find((r) => r.size === z && r.recipe === "lin8:all" && r.compute_units === "gpu" && r.dataset === "ibims") })).filter((x) => x.r?.absrel_inv > 0);
-const lin8Falls = lin8.length > 1 && lin8.every((x, i) => i === 0 || x.r.absrel_inv < lin8[i - 1].r.absrel_inv);
-const bf16Of = (z) => mlxPairs.find((r) => r.size === z && r.precision === "bf16" && r.dataset === "ibims")?.absrel_inv;
-const mlx8 = p3Sizes.map((z) => ({ z, r: p3m.find((r) => r.size === z && r.recipe === "w8g32:enc" && r.dataset === "ibims") })).filter((x) => x.r?.absrel_inv > 0);
-function bits(recipe) { const m = String(recipe).match(/(?:lin|pal|w)(\d+)/); return m ? +m[1] : 16; }
-// Sensitivity: one component at 4-bit palettization (Core ML, GPU, iBims-1).
-const sensOf = (z, c) => p3c.find((r) => r.size === z && r.recipe === `pal4:${c}` && r.compute_units === "gpu" && r.dataset === "ibims")?.absrel_inv;
-const sensSizes = ["S", "B", "L"].filter((z) => sensOf(z, "within") > 0);
-const mlxSensOf = (z, c) => p3m.find((r) => r.size === z && r.recipe === `w4g32:${c}` && r.dataset === "ibims")?.absrel_inv;
-const sensRows = [...p3c.filter((r) => r.compute_units === "gpu" && /^pal4:(within|cross|patch|reassemble|decoder|head|all)$/.test(r.recipe)),
-  ...p3m.filter((r) => /^w4g32:(within|cross|fov|enc)$/.test(r.recipe))];
-const pkgOf = (z, rec) => p3c.find((r) => r.size === z && r.recipe === rec && r.compute_units === "gpu" && r.dataset === "ibims")?.package_bytes;
-const p3Cols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], ["precision", "Base"], ["compute_units", "Units"], ["recipe", "Recipe"],
-  ["absrel_inv", "AbsRel_inv", 4], ["d_delta1_gt", "Δ δ1 (GT f)", 4], ["edge_f1_vs_ref", "Edge F1", 3], ["package_bytes", "Package bytes"], ["verdict_fidelity", "Verdict"]];
-const p3All = [...p3c, ...p3m];
-// The same compressed package on each compute unit, first 10 iBims-1 images (shallowend.diag_units).
-const du = site.diagUnits ?? [];
-const duOf = (z, rec) => du.find((d) => d.size === z && d.recipe === rec)?.units;
 const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"], ["precision", "Precision"], ["compute_units", "Units"],
   ["median_ms", "Median ms", 1], ["p90_ms", "p90 ms", 1], ["load_seconds", "Load s", 1], ["peak_footprint_bytes", "Peak bytes"]];
+
+// ---- Phase 2: MLX against the CPU FP32 reference (floor images) ----------------------------------------------------
+const mlxPairs = S.phase2_mlx_pairs ?? [];
+const mlxOf = (p) => mlxPairs.filter((r) => r.precision === p && r.absrel_inv > 0);
+const mlxOverflow = [...new Set(mlxPairs.filter((r) => r.verdict_fidelity === "non finite output").map((r) => sz(r.size)))];
+const mlxCols = [["size", "Size"], ["dataset", "Data"], ["precision", "Precision"], ["n", "n"], ["absrel_inv", "AbsRel_inv", 6],
+  ["absrel_inv_hi", "upper 95%", 6], ["d_delta1_gt", "Δ δ1 (GT f)", 4], ["verdict_fidelity", "Verdict"]];
+
+// ---- Phase 3: compression screening on the floor images ----------------------------------------------------------
+// Core ML on the GPU; MLX ":all" equals ":enc" for the depth map (it adds only the focal estimator), so only ":enc".
+const p3c = S.phase3_coreml ?? [], p3m = S.phase3_mlx ?? [];
+const wholeRecipe = (r) => r.backend === "mlx" ? /^w\dg\d+:enc$/.test(r.recipe) : r.compute_units === "gpu" && /^(lin8|lin4b32|pal\d(g16)?):(all|enc)$/.test(r.recipe);
+const p3Name = (r) => (r.backend === "mlx" ? `MLX ${r.recipe.replace(":enc", "")}` : `Core ML ${r.recipe.replace(":all", "")}`);
+const bits = (recipe) => { const m = String(recipe).match(/(?:lin|pal|w)(\d+)/); return m ? +m[1] : 16; };
+const byRecipe = Object.values([...p3c, ...p3m].filter(wholeRecipe).reduce((a, r) => ((a[`${r.backend}|${r.size}|${r.recipe}`] ??= []).push(r), a), {}))
+  .filter((g) => g.length === 2 && g.every((r) => r.absrel_inv > 0)).sort((a, b) => SIZES.indexOf(a[0].size) - SIZES.indexOf(b[0].size));
+const within = (r) => r.verdict_fidelity === "within deployment spread";
+const reaches = (r) => within(r) || r.verdict_fidelity === "not distinguishable from deployment spread";
+const strict = byRecipe.filter((g) => g.every(within));
+const reach = byRecipe.filter((g) => g.every(reaches) && !g.every(within));
+const worst = (g) => n("max", g.map((r) => C(r, "absrel_inv")), "pct1");
+const worstV = (g) => Math.max(...g.map((r) => r.absrel_inv));
+const p3Sizes = SIZES.filter((z) => byRecipe.some((g) => g[0].size === z));
+const bestAt = (z, b) => byRecipe.filter((g) => g[0].size === z && bits(g[0].recipe) === b).reduce((a, g) => (!a || worstV(g) < worstV(a) ? g : a), null);
+const best4 = p3Sizes.map((z) => ({ z, g: bestAt(z, 4) })).filter((x) => x.g);
+const best6 = p3Sizes.map((z) => ({ z, g: bestAt(z, 6) })).filter((x) => x.g);
+const cmlOf = (z, rec, ds = "ibims", u = "gpu") => p3c.find((r) => r.size === z && r.recipe === rec && r.compute_units === u && r.dataset === ds && r.absrel_inv > 0);
+const lin8 = p3Sizes.map((z) => cmlOf(z, "lin8:all")).filter(Boolean);
+const lin8Falls = lin8.length > 1 && lin8.every((r, i) => i === 0 || r.absrel_inv < lin8[i - 1].absrel_inv);
+const mlx8 = ["S", "B"].map((z) => p3m.find((r) => r.size === z && r.recipe === "w8g32:enc" && r.dataset === "ibims" && r.absrel_inv > 0)).filter(Boolean);
+const mlx8L = p3m.find((r) => r.size === "L" && r.recipe === "w8g32:enc" && r.dataset === "ibims" && r.absrel_inv > 0);
+const bf16L = mlxPairs.find((r) => r.size === "L" && r.precision === "bf16" && r.dataset === "ibims");
+const p3N = byRecipe[0] ? v1(C(byRecipe[0][0], "n"), "int") : "";
+const p3Cols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], ["precision", "Base"], ["compute_units", "Units"], ["recipe", "Recipe"],
+  ["n", "n"], ["absrel_inv", "AbsRel_inv", 4], ["absrel_inv_hi", "upper 95%", 4], ["d_delta1_gt", "Δ δ1 (GT f)", 4],
+  ["package_bytes", "Package bytes"], ["verdict_fidelity", "Verdict"]];
+const p3All = [...p3c, ...p3m];
+// One package on each compute unit, first N iBims-1 floor images (shallowend.diag_units).
+const du = site.diagUnits ?? [];
+const duOf = (z, rec) => du.find((d) => d.size === z && d.recipe === rec);
+const duV = (d, u) => J(d, ["units", u, "absrel_inv_mean"]);
+const duN = du.length && du.every((d) => Object.values(d.units).every((u) => u.n === du[0].units.cpu?.n)) ? v1(J(du[0], ["units", "cpu", "n"]), "int") : null;
+const duRows = du.flatMap((d) => Object.entries(d.units).map(([u, v]) => ({ size: d.size, dataset: d.dataset, recipe: d.recipe, units: u,
+  n: v.n, absrel_inv: v.absrel_inv_mean ?? null, status: v.status, __f: d.__f })));
+const duCols = [["size", "Size"], ["dataset", "Data"], ["recipe", "Recipe"], ["units", "Compute unit"], ["n", "n"], ["absrel_inv", "AbsRel_inv", 4], ["status", "Status"]];
+const lin8Ane = ["B", "L"].map((z) => duOf(z, "lin8:all")).filter((d) => d?.units?.ane?.absrel_inv_mean);
+const pal4gGpu = ["S", "B"].map((z) => duOf(z, "pal4g16:all")).filter((d) => d?.units?.gpu?.absrel_inv_mean && d.units.cpu?.absrel_inv_mean);
+
+// Sensitivity: one component at 4-bit palettization (Core ML, GPU, iBims-1).
+const sens = (z, c) => cmlOf(z, `pal4:${c}`);
+const sensSizes = ["S", "B", "L"].filter((z) => sens(z, "within"));
+const cheap = sensSizes.flatMap((z) => ["patch", "reassemble", "head"].map((c) => sens(z, c))).filter(Boolean);
+const mlxSens = (z, c) => p3m.find((r) => r.size === z && r.recipe === `w4g32:${c}` && r.dataset === "ibims" && r.absrel_inv > 0);
+const sensRows = [...p3c.filter((r) => r.compute_units === "gpu" && /^pal4:(within|cross|patch|reassemble|decoder|head|all)$/.test(r.recipe)),
+  ...p3m.filter((r) => /^w4g32:(within|cross|fov|enc)$/.test(r.recipe))];
+const pbc = (z, c) => J(arch, ["sizes", z, "params_by_component", c]);
+
+// ---- Status -------------------------------------------------------------------------------------------------------
+const confirmSizes = SIZES.filter((z) => (S.phase3_confirm_pairs ?? []).some((r) => r.size === z));
+const phases = [
+  ["0 Noise floor", floorComplete ? "done" : "running"],
+  ["1 Backends", ev.length ? "done" : "running"],
+  ["2 MLX", mlxv.length ? "done" : "running"],
+  ["3 Compression", confirmSizes.length === 4 ? "done" : `${andList(p3Sizes.map(sz))} screened${p3Sizes.length < 4 ? `; ${andList(SIZES.filter((z) => !p3Sizes.includes(z)).map(sz))} running` : ""}; full-split check queued`],
+  ["4 Video", "queued"],
+];
+
+// ---- TL;DR -------------------------------------------------------------------------------------------------------
+const tldr = [];
+if (floor.length && allRepeatsBitwise) tldr.push(`<strong>There is no run-to-run noise.</strong> Every repeat in a new process was bitwise identical
+  (${n("count", repeats.map(R), "int")} repeats across PyTorch CPU, MPS and Core ML). The same weights on the CPU and the GPU at FP32 differ by at most
+  ${n("max", pairA.map((r) => C(r, "net.absrel_inv")), "sci1")} in inverse depth. The measurement floor is effectively zero, so every larger difference below is real.`);
+if (spreadPaths.length && spread.length) { const m = argmax(spreadPaths, "net.absrel_inv");
+  tldr.push(`<strong>Apple's own full-precision paths differ from FP32 by up to ${n("max", spreadPaths.map((r) => C(r, "net.absrel_inv")), "pct2")}</strong>
+  (${where(m)}, mean over the floor images). bf16 on the GPU and Core ML FP16 on the GPU or the Neural Engine each move depth a little. The largest of
+  them for a size and dataset, at its upper 95% bound (at most ${n("max", spread.map((r) => C(r, "absrel_inv_hi")), "pct2")}), is the <em>deployment spread</em>:
+  a variant within it is no more different from FP32 than picking another official path.`); }
+if (cpuRows.length && gpuRows.length) { const m = argmax(cpuRows, "net.absrel_inv");
+  tldr.push(`<strong>Core ML on the CPU alone drifts by up to ${n("max", cpuRows.map((r) => C(r, "net.absrel_inv")), "pct2")}</strong> (${where(m)}, floor images),
+  while the same FP16 package on the GPU stays within ${n("max", gpuRows.map((r) => C(r, "net.absrel_inv")), "pct2")}.${diag.length && diagN ? ` Exported with FP32
+  compute, the model matches FP32 on the CPU too (at most ${n("max", diag.map((d) => J(d, ["results", "fp32_pkg/CPU_ONLY", "absrel_inv"])), "sci1")} on the first
+  ${diagN} images of each case checked), so the cause is FP16 arithmetic in Core ML's CPU path.` : ""}`); }
+const appleSize = (a) => sz(a.size);
+const appleSame = apple.filter((a) => a.all_bitwise_equal), appleDiff = apple.filter((a) => !a.all_bitwise_equal);
+if (apple.length) tldr.push(`<strong>Our Core ML exports match Apple's released packages</strong>: bitwise identical for ${andList(appleSame.map(appleSize))}${appleDiff.length
+  ? `, and within ${n("max", appleDiff.map((a) => J(a, ["max_absrel_inv"])), "pct2")} for ${andList(appleDiff.map(appleSize))} on the same clip frames` : ""},
+  so the Core ML results here apply to Apple's own files.`);
+if (mlxv.length) tldr.push(`<strong>The community MLX port matches PyTorch block by block</strong> (worst relative error
+  ${n("max", mlxv.map((m) => J(m, ["worst_block", "rel_max"])), "sci1")} in any encoder block).`);
+if (gapRows && refOf("S", "ibims") && bigOf("ibims")) tldr.push(`<strong>At full precision, the model size decides accuracy, not the backend.</strong>
+  On the full test sets, the paths of one size agree within ${n("diff", [C(gapRows[0], d1), C(gapRows[1], d1)], "pts2")} points of δ1 (Core ML on the CPU aside;
+  the widest gap is ${where(gapRows[0])}); S to ${sz(bigOf("ibims").size)} is ${n("diff", [C(bigOf("ibims"), d1), C(refOf("S", "ibims"), d1)], "pts0")} points on iBims-1.`);
+if (benchBy.length && benchBy.every((b) => b.ref)) tldr.push(`<strong>${andList(bestBackends)} ${bestBackends.length > 1 ? "are" : "is"} the fastest way to run it</strong>
+  at full precision, per 640x480 frame on an M4 Pro: ${benchBy.map((b) => `${sz(b.z)} ${ms(b.best)} on ${pathName(b.best)}, ${faster(b.best, b.ref)} faster than PyTorch FP32 on the GPU (${ms(b.ref)})`).join("; ")}.`);
+if (mlxOverflow.length) tldr.push(`<strong>Plain FP16 is not always safe.</strong> In the MLX port, ${andList(mlxOverflow)} overflows FP16 in its first encoder block and
+  outputs nothing but NaN. Apple's Core ML export rescales activations to avoid exactly this.`);
+if (byRecipe.length) tldr.push(`<strong>Compression reaches the deployment spread only at 8 bits.</strong> Of ${n("count", byRecipe.map((g) => R(g[0])), "int")}
+  recipe and size combinations screened on ${andList(p3Sizes.map(sz))}, ${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} are within the spread on both datasets`
+  : "none is clearly within the spread on both datasets"}${reach.length ? `; ${n("count", reach.map((g) => R(g[0])), "int")} are within it on one and indistinguishable from it on the other:
+  ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}` : ""}. The best 4-bit recipe per size moves depth by ${best4.map((x) => `${worst(x.g)} (${sz(x.z)})`).join(", ")}.`);
+if (lin8Ane.length && duN) tldr.push(`<strong>A compressed Core ML file can be fine on one compute unit and broken on another of the same chip.</strong> On the first
+  ${duN} iBims-1 floor images, the 8-bit linear packages of ${andList(lin8Ane.map((d) => sz(d.size)))} are at most
+  ${n("max", lin8Ane.flatMap((d) => [duV(d, "cpu"), duV(d, "gpu")]), "pct1")} off FP32 on the CPU and the GPU, and at least ${n("min", lin8Ane.map((d) => duV(d, "ane")), "pct0")} off on the Neural Engine.`);
+if (sensSizes.length) tldr.push(`<strong>The encoder's within-frame blocks are where compression hurts.</strong> 4-bit palettization of just those blocks moves depth by
+  ${sensSizes.map((z) => `${v1(C(sens(z, "within"), "absrel_inv"), "pct0")} (${sz(z)})`).join(", ")}; the decoder's reassemble stage takes the same treatment for at most
+  ${n("max", sensSizes.map((z) => C(sens(z, "reassemble"), "absrel_inv")), "pct1")}.`);
+const tldrNote = `${p3Sizes.length ? `Compression is screened on the floor images (${p3N} per dataset) for ${andList(p3Sizes.map(sz))}${p3Sizes.length < 4 ? ", with H+ running" : ""}.
+  Its check on the full test sets and the video results are queued.` : "Compression and video are running."} This list grows as each phase finishes.`;
+
+// ---- Section prose ----------------------------------------------------------------------------------------------------
+const P = {};
+P.model = arch ? `Four sizes: ${SIZES.map((z) => `${sz(z)} (${v1(J(arch, ["sizes", z, "params_depth_model"]), "mega")}${z === "S" ? " parameters" : ""})`).join(", ")},
+  sharing a ${v1(J(arch, ["sizes", "S", "params_fov"]), "mega1")} focal estimator.` : "";
+P.floorIntro = `Before ranking anything, the same weights went through every path that should agree, on the same ${floorN.ibims ?? ""} iBims-1 (indoor) and
+  ${floorN.kitti ?? ""} KITTI (outdoor) floor images, compared with PyTorch on the CPU at FP32.`;
+P.spreadDef = `<strong>How to read the rest of the page.</strong> Repeats are bitwise identical, so the measurement floor is effectively zero: any difference from
+  FP32, however small, is real. What matters is whether it is larger than the differences Apple's own paths already have. For each size and dataset, the
+  <em>deployment spread</em> is the largest difference from FP32 among Apple's full-precision paths (bf16 on the GPU, Core ML FP16 on the GPU and on the Neural
+  Engine), taken at its upper 95% bound over the floor images. A variant is <em>within the deployment spread</em> when its own upper 95% bound is below that,
+  and <em>indistinguishable</em> from it when its interval straddles it. Within the spread means: no more different from FP32 than choosing another official path.`;
+P.cpuWhy = diag.length && diagN ? `<strong>Why Core ML on the CPU drifts.</strong> A separate check ran the first ${diagN} floor images of ${andList(diag.map(where))}
+  through Apple's FP16 package and through the same model exported with FP32 compute. On those same images, the FP16 package on the CPU differs from FP32 by
+  ${diag.map((d) => `${v1(J(d, ["results", "fp16_pkg/CPU_ONLY", "absrel_inv"]), "pct2")} (${where(d)})`).join(", ")}; the FP32-compute package on the CPU by at most
+  ${n("max", diag.map((d) => J(d, ["results", "fp32_pkg/CPU_ONLY", "absrel_inv"])), "sci1")}. Core ML's GPU path keeps more precision for the same FP16 program.
+  On all ${floorN.kitti ?? ""} KITTI floor images (the chart), the FP16 package on the CPU differs by ${n("min", cpuRows.filter((r) => r.dataset === "kitti").map((r) => C(r, "net.absrel_inv")), "pct2")}
+  to ${n("max", cpuRows.filter((r) => r.dataset === "kitti").map((r) => C(r, "net.absrel_inv")), "pct2")} depending on size: anywhere Core ML falls back to the CPU, outdoor depth moves this much.` : "";
+P.evIntro = `Each size on each full-precision path, scored against ground truth on the full test sets (${andList(Object.entries(evN).map(([d, x]) => `${x} ${DS[d]} images`))}).
+  δ1 is the share of pixels whose depth is within 25% of the truth, using the true focal length so that only the depth network is judged.`;
+P.pathFinding = gapRows ? `<strong>The path barely matters; the size does.</strong> For a given size and dataset, every path except Core ML on the CPU lands within
+  ${n("diff", [C(gapRows[0], d1), C(gapRows[1], d1)], "pts2")} points of δ1 of the others. Going from S to the largest size moves δ1 by
+  ${["ibims", "kitti"].filter((d) => refOf("S", d) && bigOf(d)).map((d) => `${n("diff", [C(bigOf(d), d1), C(refOf("S", d), d1)], "pts1")} points on ${DS[d]}
+  (${v1(C(refOf("S", d), d1), "f3")} to ${v1(C(bigOf(d), d1), "f3")}, ${sz(bigOf(d).size)})`).join(" and ")}.` : "";
+P.cpuGt = cpuDrops.length ? `<strong>Core ML on the CPU shows up against ground truth too.</strong> On KITTI it loses
+  ${cpuDrops.map((r) => `${n("diff", [C(refOf(r.size, "kitti"), d1), C(r, d1)], "pts1")} points of δ1 at ${sz(r.size)}`).join(" and ")}: the floor's drift becomes real error.` : "";
+const sRef = (d) => refOf("S", d);
+P.focal = sRef("ibims") ? `<strong>The focal estimator is shared by every size</strong>, so its error is the same for all of them:
+  ${["ibims", "kitti", "sintel"].filter(sRef).map((d) => `${v1(C(sRef(d), "focal_rel_err"), d === "sintel" ? "pct0" : "pct1")} mean on ${DS[d]}`).join(", ")}.
+  With the predicted focal length instead of the true one, depth is off by the same factor, which costs more δ1 than any backend choice.` : "";
+P.fastest = benchBy.length ? `<strong>The fastest uncompressed path, per size</strong> (640x480): ${benchBy.map((b) => `${sz(b.z)}: ${pathName(b.best)}, ${ms(b.best)}${b.ref ? `, against
+  ${ms(b.ref)} for PyTorch FP32 on the GPU (${faster(b.best, b.ref)} faster)` : ""}`).join("; ")}.` : "";
+const mlxSpeed = benchBy.filter((b) => b.mlx32 && b.ref);
+P.mlx = mlxSpeed.length && mlxOf("fp32").length ? `<strong>MLX is a free speed-up at FP32.</strong> On the floor images, the community MLX port at FP32 differs from
+  PyTorch by at most ${n("max", mlxOf("fp32").map((r) => C(r, "absrel_inv")), "sci1")}, the device floor, and on the same GPU it is faster than PyTorch FP32 by
+  ${mlxSpeed.map((b) => `${faster(b.mlx32, b.ref)} (${sz(b.z)})`).join(", ")}.${mlxOf("fp16").length && mlxOf("bf16").length ? ` At reduced precision MLX FP16 stays within
+  ${n("max", mlxOf("fp16").map((r) => C(r, "absrel_inv")), "pct2")} of FP32, against ${n("min", mlxOf("bf16").map((r) => C(r, "absrel_inv")), "pct2")} to
+  ${n("max", mlxOf("bf16").map((r) => C(r, "absrel_inv")), "pct2")} for bf16` : ""}${mlxOverflow.length ? `, except that ${andList(mlxOverflow)} overflows FP16 and returns NaN everywhere` : ""}.` : "";
+P.ane = benchBy.some((b) => b.ane && b.gpu) ? `<strong>The Neural Engine is not a free speed-up${aneWins.length ? `: it beats the GPU by more than 5% only at ${andList(aneWins)}` : ""}.</strong>
+  ${benchBy.filter((b) => b.ane && b.gpu).map((b) => `${sz(b.z)}: ${ms(b.ane)} on the Neural Engine, ${ms(b.gpu)} on the GPU`).join("; ")}.
+  ${allNeverBest ? 'Letting Core ML pick the units ("all") was never the fastest choice.' : ""}` : "";
+P.p3Intro = `Weights only, no retraining: Core ML's linear quantization (8 bit, or 4 bit in blocks of 32) and palettization (a lookup table of 2<sup>n</sup> values
+  per tensor, or per group of 16 channels), and MLX's affine quantization in groups of 64 or 32. Each recipe is screened on the floor images (${p3N} iBims-1 and
+  ${p3N} KITTI) against FP32 and judged against the deployment spread defined above.`;
+P.p3Verdict = byRecipe.length ? `<strong>${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} of ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes are within the deployment spread on both datasets`
+  : `None of the ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes is clearly within the deployment spread on both datasets`}.</strong>
+  ${reach.length ? `${n("count", reach.map((g) => R(g[0])), "int")} are within it on one dataset and indistinguishable from it on the other:
+  ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}${reach.every((g) => bits(g[0].recipe) === 8) ? ", all 8 bit" : ""}. The full test sets
+  (round 2) will narrow their intervals.` : ""} ${lin8Falls ? `Bigger models take 8 bits better: Core ML's 8-bit linear quantization moves depth by
+  ${lin8.map((r) => `${v1(C(r, "absrel_inv"), "pct2")} at ${sz(r.size)}`).join(", ")} (iBims-1).` : ""}`
+  : "";
+P.p3Bits = best4.length ? `<strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by
+  ${best4.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.${best6.length ? ` The best 6-bit recipes:
+  ${best6.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.` : ""}` : "";
+const lin8SB = lin8.filter((r) => r.size === "S" || r.size === "B");
+P.p3Mlx = mlx8.length && lin8SB.length ? `<strong>MLX's 8 bit in groups of 32 is the most faithful 8-bit recipe at ${andList(mlx8.map((r) => sz(r.size)))}</strong>
+  (${mlx8.map((r) => `${v1(C(r, "absrel_inv"), "pct2")} at ${sz(r.size)}`).join(", ")} on iBims-1, against ${lin8SB.map((r) => v1(C(r, "absrel_inv"), "pct2")).join(" and ")}
+  for Core ML's 8-bit linear).${mlx8L && bf16L && cmlOf("L", "lin8:all") ? ` At L it starts from bf16, which alone is ${v1(C(bf16L, "absrel_inv"), "pct2")} off FP32,
+  and lands at ${v1(C(mlx8L, "absrel_inv"), "pct2")}, so Core ML's 8 bit (${v1(C(cmlOf("L", "lin8:all"), "absrel_inv"), "pct2")}) wins there.` : ""}` : "";
+P.units = (lin8Ane.length || pal4gGpu.length) && duN ? `<strong>The same compressed file can be accurate on one compute unit and broken on another.</strong> Core ML
+  decodes compressed weights with a different kernel on the CPU, the GPU and the Neural Engine, all on the same chip. Running one file on all three separates
+  the file's own error from the kernel's. On the first ${duN} iBims-1 floor images:` : "";
+const unitItems = [
+  ...pal4gGpu.map((d) => `${sz(d.size)} with 4-bit palettization in groups of 16 is ${v1(duV(d, "cpu"), "pct0")} off on the CPU and ${v1(duV(d, "ane"), "pct0")} on the
+    Neural Engine, but ${v1(duV(d, "gpu"), "pct0")} on the GPU. The recipe is bad; the GPU makes it ${n("ratio", [duV(d, "gpu"), duV(d, "cpu")], "x")} times worse.`),
+  ...lin8Ane.map((d) => `${sz(d.size)} with 8-bit linear quantization is ${v1(duV(d, "cpu"), "pct2")} off on the CPU and ${v1(duV(d, "gpu"), "pct2")} on the GPU, but
+    ${v1(duV(d, "ane"), "pct0")} on the Neural Engine.`)];
+P.sens = sensSizes.length ? `<strong>The within-frame encoder blocks carry the damage.</strong> Compressed alone they move depth by
+  ${sensSizes.map((z) => `${v1(C(sens(z, "within"), "absrel_inv"), "pct0")} at ${sz(z)}`).join(", ")}; the cross-frame blocks by
+  ${sensSizes.filter((z) => sens(z, "cross")).map((z) => `${v1(C(sens(z, "cross"), "absrel_inv"), "pct0")} at ${sz(z)}`).join(", ")}. The patch embedding, the
+  decoder's reassemble stage and the depth head each cost ${n("min", cheap.map((r) => C(r, "absrel_inv")), "pct1")} to ${n("max", cheap.map((r) => C(r, "absrel_inv")), "pct1")}.` : "";
+const mlxSensSizes = sensSizes.filter((z) => mlxSens(z, "cross") && mlxSens(z, "within"));
+P.sensCross = arch && mlxSensSizes.length ? `<strong>With grouped 4 bit, the cross-frame blocks cost as much as the within-frame blocks, with half the parameters.</strong> They hold half as many parameters as the
+  within-frame blocks (B: ${v1(pbc("B", "cross_frame_blocks"), "mega")} against ${v1(pbc("B", "within_frame_blocks"), "mega")}), which is why compressing them alone
+  leaves a larger package (${v1(C(sens("B", "cross"), "package_bytes"), "mib")} against ${v1(C(sens("B", "within"), "package_bytes"), "mib")}). With per-tensor
+  palettization they cost less in total, but with MLX's grouped 4 bit they cost about as much as the within-frame blocks:
+  ${mlxSensSizes.map((z) => `${sz(z)} ${v1(C(mlxSens(z, "cross"), "absrel_inv"), "pct1")} against ${v1(C(mlxSens(z, "within"), "absrel_inv"), "pct1")}`).join(", ")}.` : "";
+P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame_blocks"), pbc("B", "cross_frame_blocks"), J(arch, ["sizes", "B", "params_depth_model"])], "pct0")}
+  of B's depth-network parameters, so compressing the decoder harder cannot save much. Round 2 therefore skips mixed recipes and checks the best uniform ones
+  on the full test sets.` : "";
 ---
 <html lang="en">
 <head>
@@ -130,118 +286,87 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
 <body>
 <header class="topbar">
   <a class="brand" href="https://alethic-labs.com/">Alethic Labs</a>
-  <nav><a href="#tldr">TL;DR</a><a href="#floor">Floor</a><a href="#quantization">Compression</a><a href="#video">Video</a><a href="#reproduce">Reproduce</a><a href={repo}>Code</a></nav>
+  <nav><a href="#tldr">TL;DR</a><a href="#floor">Floor</a><a href="#quantization">Compression</a><a href="#reproduce">Reproduce</a><a href={repo}>Code</a></nav>
   <button class="theme-toggle" id="theme-toggle" aria-label="Toggle light or dark theme">theme</button>
 </header>
 <main>
+  <div class="banner"><strong>In progress.</strong> Results are added as each phase finishes, and the numbers here can still change. Hover a number to see the
+    results file and row it comes from. <span class="meta">Built {site.built} from commit {site.commit}.</span></div>
   <section class="hero">
     <div class="kicker">Research note · Depth Pro 2 · Apple Silicon</div>
     <h1>How <em>shallow</em> can Depth Pro 2 go?</h1>
     <p class="lede">Apple's Depth Pro 2 predicts metric depth that is sharp at edges and steady across video frames. This note measures how
       far it can be compressed and sped up on a Mac (PyTorch, Core ML on CPU, GPU and Neural Engine, and MLX) before it loses accuracy,
       edges, focal length or stability. The noise floor comes first.</p>
-    <div class="status-row">{phases.map(([name, done, note]) => <span class={done ? "phase done" : "phase"}>{name}{done ? " · done" : note ? ` · ${note}` : " · running"}</span>)}</div>
+    <div class="status-row meta">{phases.map(([name, note]) => <span class={note === "done" ? "phase done" : "phase"}>{name} · {note}</span>)}</div>
   </section>
 
   <section id="tldr" class="tldr">
     <h2>TL;DR so far</h2>
-    <ol>
-      {floor.length > 0 && <li><strong>There is no run-to-run noise.</strong> {allRepeatsBitwise ? `Every repeat in a new process was bitwise identical (${repeats.length} checks across PyTorch CPU, MPS and Core ML).` : "Repeats were not all identical."} The same weights on CPU and GPU at FP32 differ by at most {sci(Math.max(...deviceFloor))} in inverse depth. So any larger difference below is real.</li>}
-      {spread.length > 0 && <li><strong>Apple's own full-precision paths already differ by up to {pct(Math.max(...spread.map((r) => r.absrel_inv_hi)))}.</strong> bf16 on the GPU, Core ML FP16 on the GPU and on the Neural Engine each move depth a little from FP32. That spread is the bar a compressed model has to meet to count as lossless.</li>}
-      {diag.length > 0 && <li><strong>Core ML on the CPU alone loses accuracy, up to {pct(Math.max(...cpuOnly), 1)}.</strong> The same FP16 package stays within {pct(Math.max(...gpu))} on the GPU. Exported with FP32 compute, the model matches the reference on CPU too, so the cause is FP16 arithmetic in Core ML's CPU path.</li>}
-      {apple.length > 0 && apple.every((a) => a.bitwise) && <li><strong>Our Core ML exports are bitwise identical to Apple's released packages</strong> ({apple.length} sizes), so the Core ML results here apply to Apple's own files.</li>}
-      {mlxv.length > 0 && <li><strong>The community MLX port matches PyTorch block by block</strong> (worst relative error {sci(Math.max(...mlxv.map((m) => m.worst_block_rel_max)))} in any encoder block).</li>}
-      {ev.length > 0 && pathGap !== null && <li><strong>At full precision, the model size decides accuracy, not the backend.</strong> Paths of one size agree within {(100 * pathGap).toFixed(2)} points of δ1 on real ground truth (Core ML on the CPU aside); S to {sizeGapOf("ibims")?.big ?? "the largest"} is {sizeGapOf("ibims") ? (100 * sizeGapOf("ibims").gap).toFixed(0) : "?"} points on iBims-1.</li>}
-      {benchBy.length > 0 && speedups.length > 0 && <li><strong>{bestBackends.join(" and ")} {bestBackends.length > 1 ? "are" : "is"} the fastest way to run it</strong>: {benchBy.map((b) => `${b.z} in ${b.best.median_ms.toFixed(0)} ms (${pathName(b.best)})`).join(", ")} per 640x480 frame on an M4 Pro, {Math.round(100 * Math.min(...speedups))} to {Math.round(100 * Math.max(...speedups))}% faster than PyTorch FP32 on the GPU.</li>}
-      {mlxOverflow.length > 0 && <li><strong>Plain FP16 is not always safe.</strong> In the MLX port, {mlxOverflow.join(" and ")} overflows FP16 in its first encoder block and outputs nothing but NaN. Apple's Core ML export rescales activations to avoid exactly this.</li>}
-      {lossless.length > 0 && <li><strong>Compression is lossless only at 8 bits, and not always then.</strong> Of {byRecipe.filter((g) => g.length === 2).length} weight-compression recipes screened on {andList(p3Sizes.map(sz))}, {lossless.length} stay inside Apple's own full-precision spread: {lossless.map((r) => `${sz(r.size)} ${p3Name(r)}`).join(", ")}. The best 4-bit recipes still move depth by {pct(Math.min(...best4.map((x) => worst(x.g))), 1)} to {pct(Math.max(...best4.map((x) => worst(x.g))), 1)}.</li>}
-      {["B", "L"].some((z) => duOf(z, "lin8:all")?.ane?.absrel_inv) && <li><strong>A compressed Core ML file can be fine on one chip and broken on another.</strong> 8-bit packages of {["B", "L"].filter((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).map(sz).join(" and ")} are at most {pct(Math.max(...["B", "L"].flatMap((z) => [duOf(z, "lin8:all")?.cpu?.absrel_inv, duOf(z, "lin8:all")?.gpu?.absrel_inv]).filter(Boolean)), 1)} off FP32 on the CPU and GPU, and {pct(Math.min(...["B", "L"].map((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).filter(Boolean)), 0)} or more off on the Neural Engine.</li>}
-      {sensSizes.length > 0 && <li><strong>The encoder's within-frame blocks are where compression hurts.</strong> 4-bit palettization of just those blocks costs {sensSizes.map((z) => `${pct(sensOf(z, "within"), 0)} at ${sz(z)}`).join(", ")}; the decoder's reassemble stage takes the same treatment for under {pct(Math.max(...sensSizes.map((z) => sensOf(z, "reassemble"))), 1)}.</li>}
-    </ol>
-    <p class="note">{p3Sizes.length > 0 ? `Compression is screened for ${andList(p3Sizes.map(sz))}${p3Sizes.length < 4 ? " (H+ is running)" : ""} on 100 floor images; ` : ""}the video results are still running. This list grows as each phase finishes.</p>
+    <ol>{tldr.map((t) => <li set:html={t} />)}</ol>
+    <p class="note" set:html={tldrNote} />
   </section>
 
   <h2><span class="num">1</span>The model</h2>
   <p>Depth Pro 2 (Apple ML Research, November 2026) is a DINOv3 vision transformer encoder, a DPT decoder and a separate focal-length
     estimator, run at the input's native resolution. For video, some encoder blocks attend across frames, so each frame's depth can draw
-    on its neighbours. Four sizes: S ({params.S ?? "?"}M parameters), B ({params.B ?? "?"}M), L ({params.L ?? "?"}M) and
-    H+ ({params.H ?? "?"}M), sharing a 23.5M focal estimator.{site.weightsIdentical && " Apple's CDN checkpoints and its Hugging Face files are tensor-for-tensor identical for every size."}</p>
+    on its neighbours. <Fragment set:html={P.model} />{site.weightsIdentical && " Apple's CDN checkpoints and its Hugging Face files are tensor-for-tensor identical for every size."}</p>
 
   <h2 id="floor"><span class="num">2</span>The noise floor</h2>
-  <p>Before ranking anything, the same weights went through every path that should agree, on the same 50 iBims-1 (indoor) and 50 KITTI
-    (outdoor) images, compared with PyTorch on the CPU at FP32. Differences smaller than these are not differences.</p>
+  <p set:html={`${P.floorIntro} Differences smaller than these are not differences.`} />
   <Chart name="floor" title="Every full-precision path against the CPU FP32 reference"
-    caption="Inverse-depth AbsRel per path, size and dataset, log scale. Repeats are left out because they were bitwise identical."
+    caption="Inverse-depth AbsRel per path, size and dataset, floor images, log scale. Repeats are left out because they were bitwise identical."
     rows={floor} columns={floorCols} wide />
-  {diag.length > 0 && (
-    <div class="finding">
-      <p><strong>Why Core ML on the CPU drifts.</strong> Exported with FP32 compute, the same model matches the reference on the CPU
-        ({diag.map((d) => `${d.size === "H" ? "H+" : d.size} ${d.dataset} ${sci(d.results["fp32_pkg/CPU_ONLY"].absrel_inv)}`).join(", ")}),
-        while Apple's FP16 package on the CPU does not ({diag.map((d) => `${d.size === "H" ? "H+" : d.size} ${d.dataset} ${pct(d.results["fp16_pkg/CPU_ONLY"].absrel_inv)}`).join(", ")}).
-        Core ML's GPU path keeps more precision for the same FP16 program. Anywhere Core ML falls back to the CPU, outdoor depth moves by
-        1 to 2%.</p>
-    </div>
-  )}
+  <div class="finding"><p set:html={P.spreadDef} /><DataTable rows={spread} columns={spreadCols} label="Show the deployment spread per size and dataset" /></div>
+  {P.cpuWhy && <div class="finding"><p set:html={P.cpuWhy} /><DataTable rows={diagRows} columns={diagCols} label="Show the CPU diagnostic" source="phase1-diagnostics/" /></div>}
 
   <h2 id="backends"><span class="num">3</span>Backends at full precision</h2>
   {ev.length === 0 ? (
     <p class="pending">Accuracy against ground truth, latency and peak memory for every size on PyTorch, Core ML (each compute unit) and MLX. Running.</p>
   ) : (
     <>
-      <p>Each size on each full-precision path, scored against ground truth on the full evaluation sets. δ1 is the share of pixels
-        whose depth is within 25% of the truth, using the true focal length so that only the depth network is being judged.</p>
+      <p set:html={P.evIntro} />
       <Chart name="accuracy" title="Accuracy by size and path"
         caption="Ring: PyTorch FP32 on the GPU. Dots: the other full-precision paths. Apart from Core ML on the CPU, the paths of one size sit on top of each other; the sizes do not."
         rows={ev} columns={evCols} wide />
       <div class="finding">
-        <p><strong>The path barely matters; the size does.</strong> For a given size and dataset, every path except Core ML on the CPU lands
-          within {pathGap === null ? "n/a" : (100 * pathGap).toFixed(2)} points of δ1 of the others.
-          {["ibims", "kitti"].map((ds) => sizeGapOf(ds)).filter(Boolean).length > 0 && <> Going from S to the largest size moves δ1 by {["ibims", "kitti"].map((ds) => [ds, sizeGapOf(ds)]).filter(([, g]) => g).map(([ds, g]) => `${(100 * g.gap).toFixed(1)} points on ${ds === "ibims" ? "iBims-1" : "KITTI"} (${g.s.toFixed(3)} to ${g.b.toFixed(3)}, ${g.big})`).join(" and ")}.</>}</p>
-        {cpuDrops.length > 0 && <p><strong>Core ML on the CPU shows up against ground truth too.</strong> On KITTI it loses {cpuDrops.map((c) => `${(100 * c.drop).toFixed(1)} points of δ1 at ${c.size}`).join(" and ")}, the floor's 2% drift turning into real errors.</p>}
-        {focalErr.ibims && <p><strong>The focal estimator is shared by every size</strong>, so its error is the same for all of them: {(100 * focalErr.ibims).toFixed(1)}% mean on iBims-1{focalErr.kitti ? `, ${(100 * focalErr.kitti).toFixed(1)}% on KITTI` : ""}{focalErr.sintel ? `, ${(100 * focalErr.sintel).toFixed(0)}% on Sintel` : ""}. With the predicted focal length instead of the true one, depth is off by the same factor, which costs more δ1 than any backend choice.</p>}
+        <p set:html={P.pathFinding} />
+        {P.cpuGt && <p set:html={P.cpuGt} />}
+        {P.focal && <p set:html={P.focal} />}
       </div>
       <Chart name="latency" title="Latency by size and path"
-        caption="Median of timed runs at 640x480 on the M4 Pro, after warm-up, on a quiet machine. MLX is shown at fp16 (bf16 for L, where fp16 overflows); MLX FP32 and Core ML with all compute units are in the table. The table's peak memory is the process footprint; it leaves out Core ML's file-mapped weights and Neural Engine buffers, so it is not comparable between backends."
+        caption="Median of timed runs at 640x480 on the M4 Pro, after warm-up, on a quiet machine. MLX is shown at its reduced-precision base (fp16, or bf16 where fp16 overflows); MLX FP32 and Core ML with all compute units are in the table. The table's peak memory is the process footprint; it leaves out Core ML's file-mapped weights and Neural Engine buffers, so it is not comparable between backends."
         rows={bench} columns={benchCols} wide />
-      {benchBy.length > 0 && (
-        <div class="finding">
-          <p><strong>The fastest uncompressed path, per size.</strong> {benchBy.map((b) => `${b.z}: ${pathName(b.best)} ${b.best.median_ms.toFixed(0)} ms${b.ref ? ` against ${b.ref.median_ms.toFixed(0)} ms for PyTorch FP32` : ""}`).join("; ")}.</p>
-          {mlxFaster.length > 0 && mlxRange("fp32") && <p><strong>MLX is a free speed-up at FP32.</strong> The community MLX port gives the same depth as PyTorch (within {sci(mlxRange("fp32")[1])}, the device floor) and is {Math.round(100 * Math.min(...mlxFaster))} to {Math.round(100 * Math.max(...mlxFaster))}% faster on the same GPU.{mlxRange("fp16") && mlxRange("bf16") && ` At reduced precision MLX FP16 stays within ${pct(mlxRange("fp16")[1])} of FP32, against ${pct(mlxRange("bf16")[0])} to ${pct(mlxRange("bf16")[1])} for bf16`}{mlxOverflow.length > 0 && `, except that ${mlxOverflow.join(" and ")} overflows FP16 and returns NaN everywhere`}.</p>}
-          <p><strong>The Neural Engine is not a free speed-up{aneWins.length > 0 ? `: it clearly beats the GPU only at ${aneWins.join(", ")}` : ""}.</strong> {benchBy.filter((b) => b.ane && b.gpu).map((b) => `${b.z} ${b.ane.median_ms.toFixed(0)} ms on the Neural Engine, ${b.gpu.median_ms.toFixed(0)} ms on the GPU`).join("; ")}. {allNeverBest && 'Letting Core ML pick the units ("all") was never the fastest choice.'}</p>
-        </div>
-      )}
+      <div class="finding">
+        <p set:html={P.fastest} />
+        {P.mlx && <p set:html={P.mlx} />}
+        {P.mlx && <DataTable rows={mlxPairs} columns={mlxCols} label="Show MLX against FP32, floor images" />}
+        {P.ane && <p set:html={P.ane} />}
+      </div>
     </>
   )}
 
   <h2 id="quantization"><span class="num">4</span>How far compression goes</h2>
-  {p3.length === 0 ? (
+  {byRecipe.length === 0 ? (
     <p class="pending">Core ML palettization and linear quantization, and MLX affine quantization, at 8 down to 4 bits per weight, for every size. Running.</p>
   ) : (
     <>
-      <p>Weights only, no retraining: Core ML's linear quantization (8 bit, or 4 bit in blocks of 32) and palettization (a lookup table of
-        2<sup>n</sup> values per tensor, or per group of 16 channels), and MLX's affine quantization in groups of 64 or 32. Each recipe is
-        screened on the 50 iBims-1 and 50 KITTI floor images against the FP32 reference. The bar is the floor's deployment spread: a
-        compressed model that differs from FP32 no more than Apple's own FP16 and bf16 paths do is as good as uncompressed.</p>
-      <Chart name="pareto" title="Compression against fidelity, iBims-1"
-        caption="Each point is one recipe. Hollow: Core ML recipes that compress the encoder only. Green band: the spread between Apple's own full-precision paths for that size. MLX compresses the encoder's linear layers on its FP16 port (bf16 for L, where FP16 overflows). Core ML runs on the GPU; see below for why 4-bit grouped palettization looks so bad there."
+      <p set:html={P.p3Intro} />
+      <Chart name="pareto" title="Compression against fidelity, iBims-1 floor images"
+        caption="Each point is one recipe. Hollow: Core ML recipes that compress the encoder only. Green band: the deployment spread for that size. MLX compresses the encoder's linear layers on its reduced-precision base (fp16, or bf16 where fp16 overflows). Core ML runs on the GPU; see below for why 4-bit grouped palettization looks so bad there."
         rows={p3All} columns={p3Cols} wide />
       <div class="finding">
-        <p><strong>{lossless.length > 0 ? `Only ${lossless.length} of ${byRecipe.filter((g) => g.length === 2).length} recipes are lossless on both datasets` : "No recipe is lossless on both datasets"}{lossless.length > 0 ? `: ${lossless.map((r) => `${sz(r.size)} ${p3Name(r)}`).join(", ")}` : ""}.</strong> {lossless.length > 0 && lossless.every((r) => bits(r.recipe) === 8) && "All of them are 8 bit. "}{lin8Falls && `Bigger models take 8 bits better: Core ML's 8-bit linear quantization moves depth by ${lin8.map((x) => `${pct(x.r.absrel_inv)} at ${sz(x.z)}`).join(", ")}.`}</p>
-        {best4.length > 0 && <p><strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by {best4.map((x) => `${pct(worst(x.g), 1)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.{best6.length > 0 && ` The best 6-bit recipes: ${best6.map((x) => `${pct(worst(x.g), 1)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.`}</p>}
-        {mlx8.length > 0 && <p><strong>MLX's grouped 8 bit is the most faithful 8-bit recipe at S and B</strong> ({mlx8.filter((x) => x.z !== "L").map((x) => `${pct(x.r.absrel_inv)} at ${sz(x.z)}`).join(", ")}, against {lin8.filter((x) => x.z === "S" || x.z === "B").map((x) => `${pct(x.r.absrel_inv)}`).join(" and ")} for Core ML's 8-bit linear). At L it inherits the error of its bf16 base{bf16Of("L") ? ` (bf16 alone is ${pct(bf16Of("L"))} off FP32 on iBims-1)` : ""}, so Core ML's 8 bit wins there.</p>}
+        <p set:html={P.p3Verdict} />
+        {P.p3Bits && <p set:html={P.p3Bits} />}
+        {P.p3Mlx && <p set:html={P.p3Mlx} />}
       </div>
-      {du.length > 0 && (
+      {P.units && (
         <div class="finding">
-          <p><strong>The same compressed file can be accurate on one chip and broken on another.</strong> Core ML decodes compressed weights
-            with a different kernel on the CPU, the GPU and the Neural Engine. Running one file on all three separates the file's own error
-            from the kernel's. On the first 10 iBims-1 images:</p>
-          <ul>
-            {["S", "B"].filter((z) => duOf(z, "pal4g16:all")?.gpu?.absrel_inv).map((z) => { const u = duOf(z, "pal4g16:all");
-              return <li>{sz(z)} with 4-bit palettization in groups of 16 is {pct(u.cpu?.absrel_inv, 0)} off on the CPU and {pct(u.ane?.absrel_inv, 0)} on the Neural Engine, but {pct(u.gpu.absrel_inv, 0)} on the GPU. The recipe is bad; the GPU makes it {Math.round(u.gpu.absrel_inv / u.cpu.absrel_inv)} times worse.</li>; })}
-            {["B", "L"].filter((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).map((z) => <li>{sz(z)} with 8-bit linear quantization is {pct(duOf(z, "lin8:all").cpu.absrel_inv)} off on the CPU and {pct(duOf(z, "lin8:all").gpu?.absrel_inv)} on the GPU, but {pct(duOf(z, "lin8:all").ane.absrel_inv, 0)} on the Neural Engine.</li>)}
-          </ul>
-          <p>An 8-bit package that passes on the GPU therefore says nothing about the Neural Engine. Test a compressed model on the unit
+          <p set:html={P.units} />
+          <ul>{unitItems.map((t) => <li set:html={t} />)}</ul>
+          <p>An 8-bit package that passes on the GPU therefore says nothing about the Neural Engine. Test a compressed model on the compute unit
             that will run it.</p>
+          <DataTable rows={duRows} columns={duCols} label="Show the per-unit check" />
         </div>
       )}
     </>
@@ -253,40 +378,38 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
   ) : (
     <>
       <p>One component at a time at 4-bit palettization (one lookup table per tensor, the harshest standard setting), the rest at FP16,
-        Core ML on the GPU, iBims-1.</p>
+        Core ML on the GPU, iBims-1 floor images.</p>
       <Chart name="sensitivity" title="Damage from compressing one component"
         caption="Difference from FP32 when only that component is palettized to 4 bits. 'Everything' compresses the whole model the same way. The table adds KITTI, the package sizes and the MLX runs (4 bits, groups of 32)."
         rows={sensRows} columns={p3Cols} wide />
       <div class="finding">
-        <p><strong>The within-frame encoder blocks carry the damage.</strong> Compressed alone they move depth by {sensSizes.map((z) => `${pct(sensOf(z, "within"), 0)} at ${sz(z)}`).join(", ")}; the cross-frame blocks by {sensSizes.map((z) => `${pct(sensOf(z, "cross"), 0)}`).join(", ")}. The patch embedding, the decoder's reassemble stage and the depth head each cost {pct(Math.min(...sensSizes.flatMap((z) => ["patch", "reassemble", "head"].map((c) => sensOf(z, c)))), 1)} to {pct(Math.max(...sensSizes.flatMap((z) => ["patch", "reassemble", "head"].map((c) => sensOf(z, c)))), 1)}.</p>
-        {mlxSensOf("B", "within") && mlxSensOf("B", "cross") && <p><strong>With grouped 4 bit, the cross-frame blocks cost as much as the within-frame ones</strong>, though they hold fewer weights (compressing them alone leaves B's package at {(pkgOf("B", "pal4:cross") / 2 ** 20).toFixed(0)} MiB, against {(pkgOf("B", "pal4:within") / 2 ** 20).toFixed(0)} MiB for the within-frame blocks). MLX at 4 bits in groups of 32, one component at a time: {sensSizes.filter((z) => mlxSensOf(z, "cross")).map((z) => `${sz(z)} ${pct(mlxSensOf(z, "cross"), 1)} for the cross-frame blocks against ${pct(mlxSensOf(z, "within"), 1)} for the within-frame ones`).join(", ")}.</p>}
-        <p>So the obvious mixed recipe is to keep the encoder blocks at 8 bits and compress the rest harder. That is the next round.</p>
+        <p set:html={P.sens} />
+        {P.sensCross && <p set:html={P.sensCross} />}
+        {P.sensMix && <p set:html={P.sensMix} />}
       </div>
     </>
   )}
 
-  <h2 id="video"><span class="num">6</span>Video stability</h2>
-  <p class="pending">Jitter along ground-truth motion on Sintel and flicker on real public clips, for every video mode and the best compressed variants. Running.</p>
+  <!-- Video stability and "What to use" appear here once their results are in. -->
 
-  <h2><span class="num">7</span>What to use</h2>
-  <p class="pending">The practical answer (which size, backend and precision for which use) comes last, from the measured frontier.</p>
-
-  <h2><span class="num">8</span>Limitations</h2>
+  <h2><span class="num">6</span>Limitations</h2>
   <ul>
-    <li>One machine, a Mac mini with an M4 Pro and 24 GB. Speeds will differ on other chips; fidelity results should carry over.</li>
-    <li>Evaluation subsets: iBims-1 (100 images), 200 KITTI frames, Sintel (metrics only, as its license forbids republishing frames).
-      The paper's exact frames are not published, so comparisons with it are approximate.</li>
+    <li>One machine, a Mac mini with an M4 Pro and 24 GB. Other chips are untested: speeds will differ, and fidelity may too, since section 4 shows
+      that it depends on the compute unit's kernels.</li>
+    <li set:html={`Evaluation subsets: ${andList(Object.entries(evN).map(([d, x]) => `${x} ${DS[d]} images`))} (Sintel for metrics only, as its license forbids
+      republishing frames). The floor and compression screening use ${floorN.ibims ?? ""} iBims-1 and ${floorN.kitti ?? ""} KITTI images of these. The paper's
+      exact frames are not published, so comparisons with it are approximate.`} />
     <li>Weight compression only, with no retraining or calibration-aware fine-tuning.</li>
   </ul>
 
-  <h2 id="reproduce"><span class="num">9</span>Reproduce it</h2>
+  <h2 id="reproduce"><span class="num">7</span>Reproduce it</h2>
   <pre><code>git clone {repo} && cd shallow-end
 uv sync --frozen --extra mac            # Apple Silicon Mac
 python scripts/download_models.py       # pinned weights, sha256 recorded
 python -I scripts/download_data.py kitti_val_selection ibims1 sintel_depth sintel_complete
 python -m shallowend.datasets && python -m shallowend.floor S --dataset ibims</code></pre>
-  <p class="note">Every number on this page is read from <code>results/</code> at build time (commit <code>{site.commit}</code>, {site.built}).
-    Summary tables are in <a href={`${repo}/tree/main/results/summary`}>results/summary</a>.</p>
+  <p class="note">Every number on this page is read from <code>results/</code> at build time, and a build check recomputes each one from the file and row it
+    names. <span class="meta">Commit <code>{site.commit}</code>, {site.built}.</span> Summary tables are in <a href={`${repo}/tree/main/results/summary`}>results/summary</a>.</p>
 
   <footer>
     <p>By Shubham Baid, <a href="https://alethic-labs.com/">Alethic Labs</a>. Code: <a href={repo}>github.com/shubhambaid/shallow-end</a> (Apache 2.0).
@@ -294,7 +417,7 @@ python -m shallowend.datasets && python -m shallowend.floor S --dataset ibims</c
     <p>Depth Pro 2 is Apple's (arXiv 2611.26603). Apple Machine Learning Research Model is licensed under the Apple Machine Learning Research
       Model License Agreement. This is independent research; Apple does not endorse it.</p>
     <p>Data: KITTI (CC BY-NC-SA 3.0), iBims-1 (CC BY 4.0), MPI Sintel (research license). Clips from Wikimedia Commons:
-      {clipsCredit.map(([k, c], i) => <span>{i > 0 ? "; " : ""}<a href={c.page}>{k}</a> ({c.license}{c.artist ? `, ${c.artist}` : ""})</span>)}.</p>
+      {Object.entries(site.clips ?? {}).map(([k, c], i) => <span>{i > 0 ? "; " : ""}<a href={c.page}>{k}</a> ({c.license}{c.artist ? `, ${c.artist}` : ""})</span>)}.</p>
   </footer>
 </main>
 <script>

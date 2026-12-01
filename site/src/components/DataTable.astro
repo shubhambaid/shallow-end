@@ -1,0 +1,24 @@
+---
+// The rows behind a figure or a finding, collapsed under "Show the data as a table". Sizes print as H+ (the
+// results files say H). `source` names the file under results/ the rows come from.
+interface Props { rows?: Record<string, unknown>[]; columns?: [string, string, number?][]; label?: string; source?: string }
+const { rows = [], columns = [], label = "Show the data as a table", source } = Astro.props;
+const fmt = (key: string, v: unknown, digits?: number) =>
+  v === null || v === undefined || v === "" ? "" :
+  key === "size" && v === "H" ? "H+" :
+  // small values keep three significant digits instead of rounding to zero (1.42e-6, not 0.000001)
+  typeof v === "number" && digits !== undefined ? (Math.abs(v) > 0 && Math.abs(v) < 10 ** -(digits - 2) ? v.toExponential(2) : v.toFixed(digits)) :
+  String(v);
+const files = source ?? [...new Set(rows.map((r) => r.__f).filter(Boolean))].join(", ");
+---
+{rows.length > 0 && (
+  <details>
+    <summary>{label} ({rows.length} rows{files ? `, from results/${files}` : ""})</summary>
+    <div class="table-wrap">
+      <table>
+        <thead><tr>{columns.map(([, l]) => <th>{l}</th>)}</tr></thead>
+        <tbody>{rows.map((r) => <tr>{columns.map(([key, , d]) => <td>{fmt(key, r[key], d)}</td>)}</tr>)}</tbody>
+      </table>
+    </div>
+  </details>
+)}
