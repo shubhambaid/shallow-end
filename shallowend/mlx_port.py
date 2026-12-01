@@ -12,6 +12,12 @@ stream is divided by d (patch embedding, prefix tokens, each block's attention a
 by d. In exact arithmetic the inverse depth is unchanged. d is the smallest power of two that brings the FP32 peak
 entering any block norm on calibration frames (public clips, disjoint from evaluation) down to 2^14, as in Apple's
 exporter. Without it, L overflows FP16 in its first encoder block.
+
+Cross-frame prefix pooling: in a multi-frame window, mlx-vlm averages each cross-frame block's prefix tokens (CLS and
+registers) over the frames with ``prefix.mean(axis=0)`` in the model's dtype. Those tokens carry the largest
+activations in the stream (about 1.2e3 at S, 1.4e4 at B, 1.3e5 at L), and in float16 the sum over 16 frames (mlx-vlm's
+default window) overflows for B and above, so every output is NaN even though no single value is out of range.
+``_pool_prefix_in_fp32`` (applied on import) takes that mean in float32 and casts back; in float32 it changes nothing.
 """
 
 from __future__ import annotations
@@ -27,6 +33,56 @@ from huggingface_hub import hf_hub_download
 REPO = Path(__file__).resolve().parents[1]
 CFG = json.loads((REPO / "configs/models.json").read_text())
 DTYPES = {"fp32": mx.float32, "bf16": mx.bfloat16, "fp16": mx.float16}
+
+
+def _pool_prefix_in_fp32() -> None:
+    """Replace DINOv3Trunk.encode with the same code, pooling the cross-frame prefix in float32 (module docstring).
+
+    Fails loudly if the installed mlx-vlm no longer has the expected line, so a library update cannot silently drop
+    or double the fix."""
+    import inspect
+
+    from mlx_vlm.models.depth_pro_2 import encoder as E
+
+    if getattr(E.DINOv3Trunk.encode, "_shallowend_fp32_pool", False):
+        return
+    if "pooled = prefix.mean(axis=0, keepdims=True)" not in inspect.getsource(E.DINOv3Trunk.encode):
+        raise RuntimeError("mlx-vlm DINOv3Trunk.encode changed; review _pool_prefix_in_fp32")
+
+    def encode(self, x, *, independent=False, cache=None):
+        patches = self.patch_embed(x.astype(self.patch_embed.proj.weight.dtype))
+        frames, height, width, dim = patches.shape
+        prefix = mx.concatenate([self.cls_token, self.reg_token], axis=1)
+        prefix = mx.broadcast_to(prefix, (frames, E.PREFIX_TOKENS, dim))
+        tokens = mx.concatenate([prefix, patches.reshape(frames, -1, dim)], axis=1)
+        rope = E.rotary_embeddings(height, width, self.head_dim)
+        joint_rope = tuple(mx.tile(part, (frames, 1)) for part in rope)
+        features = []
+        for i, block in enumerate(self.blocks):
+            if i not in self.cross_frame_blocks:
+                tokens = block(tokens, rope)
+            else:
+                prefix, patches = tokens[:, : E.PREFIX_TOKENS], tokens[:, E.PREFIX_TOKENS:]
+                if cache is not None:
+                    q, k, v = block.attn.project(block.norm1(patches), rope)
+                    k, v = cache.update(i, block, prefix, k, v)
+                    patches = block.finish(patches, q, k, v)
+                elif independent or frames == 1:
+                    patches = block(tokens, rope)[:, E.PREFIX_TOKENS:]
+                else:
+                    pooled = prefix.astype(mx.float32).mean(axis=0, keepdims=True).astype(prefix.dtype)
+                    joint = mx.concatenate([pooled, patches.reshape(1, -1, dim)], axis=1)
+                    patches = block(joint, joint_rope)[:, E.PREFIX_TOKENS:].reshape(frames, height * width, dim)
+                tokens = mx.concatenate([prefix, patches], axis=1)
+            if i in self.taps:
+                features.append(tokens)
+        return features, (height, width)
+
+    encode._shallowend_fp32_pool = True
+    E.DINOv3Trunk.encode = encode
+
+
+_pool_prefix_in_fp32()
 
 
 FP16_TARGET_PEAK = 2.0**14
