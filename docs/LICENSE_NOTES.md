@@ -112,3 +112,8 @@ mlx-vlm float16 patch to reproduce) after PR #2864 is merged; S and B dropped; t
 Cards are generated from the result files by `shallowend/release_cards.py` (copies in `docs/release/`); the
 artifacts are built and verified by `shallowend/release_mlx.py` (reload with stock mlx-vlm, bitwise) and by byte
 copies with checksums for Core ML (`results/release/`).
+
+Released 2026-12-01 (public, under Shubham's account, uploaded from the Mac): 
+https://huggingface.co/shubhambaid/shallowend-dp2-h-mlx-w8g64 and https://huggingface.co/shubhambaid/shallowend-dp2-l-coreml-lin8.
+Checked from the Hub: every file matches the checksums in `results/release/`; the H+ checkpoint loaded from the Hub
+with stock mlx_vlm.load gives inverse depth bitwise equal to the local build.
