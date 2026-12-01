@@ -76,6 +76,26 @@ def only_recipe(size: str, backend: str, recipe: str) -> str:
             f"(Core ML and MLX, 4 to 8 bits), it is the only one within the deployment spread on both.")
 
 
+def overflow_warning(size: str, name: str) -> str:
+    """The float16 overflow found after release, from the single-image check and the Phase 4 video results."""
+    chk = json.loads((RESULTS / "release" / f"{name}-sintel-single.json").read_text())
+    s, f = chk["summary"]["as_released"], chk["summary"]["decoder_fp32"]
+    vid = [r for r in rows("phase4_video") if r["variant"].startswith(f"mlx-{size}-") and r["source"].startswith("sintel")]
+    v_all, v_bad = {r["source"] for r in vid}, {r["source"] for r in vid if r["status"] != "ok"}
+    ok_sets = [r for r in rows("phase3_confirm") if r["size"] == size and r["backend"] == "mlx"]
+    n_test = sum(int(r["n"]) for r in ok_sets if r["recipe"] == "")
+    return (f"> **Known problem, not yet fixed: float16 overflow on some inputs.** On {s['scenes_affected']} of the "
+            f"{chk['n_scenes']} Sintel scenes checked (synthetic frames, 436 x 1024), this checkpoint returns NaN or inf "
+            f"for part of the image, for single images too: {s['frames_affected']} of {s['frames']} sampled frames, up to "
+            f"{100 * s['max_fraction']:.0f}% of the pixels. In video, {len(v_bad)} of {len(v_all)} scenes are affected. "
+            f"On the study's test sets (iBims-1 and KITTI, {n_test} images) every output was finite, which is why the "
+            f"full-test-set check did not catch it. Casting the decoder to float32 after loading "
+            f"(`model.decoder.set_dtype(mx.float32)`) leaves {f['scenes_affected']} scene ({f['frames_affected']} frames) "
+            f"affected; the rest of the overflow happens earlier in the network. Check `mx.isfinite` on the output, and "
+            f"use Apple's float32 weights where it fails. In the study's video runs only H+ in MLX float16 shows this: S, B and L, and "
+            f"every PyTorch and Core ML path, stayed finite on all scenes.")
+
+
 def header(size: str, fmt_tag: str, base_model: str) -> str:
     return f"""---
 license: other
@@ -131,6 +151,8 @@ def card_mlx(size: str, recipe: str, precision: str, name: str) -> str:
 
 Unofficial; derived from Apple's Depth Pro 2; not endorsed by Apple. For non-commercial scientific research only.
 
+{overflow_warning(size, name)}
+
 Apple's Depth Pro 2 {SIZE_NAME[size]} for [mlx-vlm](https://github.com/Neywa-Labs/mlx-vlm) on Apple Silicon, with
 every linear layer of the encoder's transformer blocks quantized to {bits} bits ({rel['quantized_layers']} layers,
 affine, groups of {group}) and the rest at float16. {only_recipe(size, "mlx", recipe)}
@@ -149,14 +171,9 @@ depth_m = result["depth"]
 
 The weights are already float16 and quantized: do not call `model.to_float16()` on top.
 
-**Use it for single images; float16 video with {SIZE_NAME[size]} is not reliable yet.** Two separate float16
-overflows appear only with several frames. (1) In released mlx-vlm, before each cross-frame block the encoder
-averages the frames' prefix tokens in float16, and for {SIZE_NAME[size]} that sum overflows already over 4 frames, so
-every output is NaN; the fix (average in float32) is
-[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). (2) Even with that fix, on one Sintel scene
-(ambush_2) the deepest encoder features grow over the frames (about 34,000 to 51,000) and the float16 decoder overflows
-from the ninth frame on, leaving 4 to 14% of those frames' pixels NaN; float32 is clean on the same frames. Single
-images are not affected by either.
+**Video.** In released mlx-vlm, float16 video averages the frames' prefix tokens in float16, and for
+{SIZE_NAME[size]} that sum overflows (already over 4 frames), so every output is NaN; the fix is
+[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). The overflow described above also affects video.
 
 ## Results
 

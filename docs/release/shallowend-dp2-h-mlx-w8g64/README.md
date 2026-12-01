@@ -16,6 +16,8 @@ tags:
 
 Unofficial; derived from Apple's Depth Pro 2; not endorsed by Apple. For non-commercial scientific research only.
 
+> **Known problem, not yet fixed: float16 overflow on some inputs.** On 4 of the 12 Sintel scenes checked (synthetic frames, 436 x 1024), this checkpoint returns NaN or inf for part of the image, for single images too: 31 of 115 sampled frames, up to 40% of the pixels. In video, 5 of 12 scenes are affected. On the study's test sets (iBims-1 and KITTI, 300 images) every output was finite, which is why the full-test-set check did not catch it. Casting the decoder to float32 after loading (`model.decoder.set_dtype(mx.float32)`) leaves 1 scene (3 frames) affected; the rest of the overflow happens earlier in the network. Check `mx.isfinite` on the output, and use Apple's float32 weights where it fails. In the study's video runs only H+ in MLX float16 shows this: S, B and L, and every PyTorch and Core ML path, stayed finite on all scenes.
+
 Apple's Depth Pro 2 H+ for [mlx-vlm](https://github.com/Neywa-Labs/mlx-vlm) on Apple Silicon, with
 every linear layer of the encoder's transformer blocks quantized to 8 bits (160 layers,
 affine, groups of 64) and the rest at float16. Of the 6 H+ recipes the Shallow End study checked on the full test sets (Core ML and MLX, 4 to 8 bits), it is the only one within the deployment spread on both.
@@ -34,14 +36,9 @@ depth_m = result["depth"]
 
 The weights are already float16 and quantized: do not call `model.to_float16()` on top.
 
-**Use it for single images; float16 video with H+ is not reliable yet.** Two separate float16
-overflows appear only with several frames. (1) In released mlx-vlm, before each cross-frame block the encoder
-averages the frames' prefix tokens in float16, and for H+ that sum overflows already over 4 frames, so
-every output is NaN; the fix (average in float32) is
-[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). (2) Even with that fix, on one Sintel scene
-(ambush_2) the deepest encoder features grow over the frames (about 34,000 to 51,000) and the float16 decoder overflows
-from the ninth frame on, leaving 4 to 14% of those frames' pixels NaN; float32 is clean on the same frames. Single
-images are not affected by either.
+**Video.** In released mlx-vlm, float16 video averages the frames' prefix tokens in float16, and for
+H+ that sum overflows (already over 4 frames), so every output is NaN; the fix is
+[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). The overflow described above also affects video.
 
 ## Results
 
