@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Phase 3 round 2 (supervised, resumable), chosen from the round 1 screening (notebook, 2026-12-01 07:10 IST).
+# Phase 3 round 2 (supervised, resumable), chosen from the round 1 screening (notebook, 2026-12-01 07:10 IST). Runs after round 1 and before the video queue (the HF release waits on it).
 #   1. Confirmation on the full evaluation splits (100 iBims-1, 200 KITTI) against ground truth, for the recipes that
 #      were lossless on the floor splits and for the matched-size question: is a compressed bigger model better than
 #      an uncompressed smaller one of about the same package size (L 4 bit ~ B FP16, H+ 4 bit < L FP16, B 4 bit ~ S FP16)?
@@ -14,7 +14,7 @@ step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
 # macOS /bin/bash is 3.2: some errors (e.g. unbound variables) end the script with status 0. Only reaching the
 # last line counts as finished; anything else exits 3 so the supervisor retries.
 COMPLETED=0; trap '[ $COMPLETED = 1 ] || exit 3' EXIT
-until [ -f "$ROOT/jobs/q_phase4/done" ] || [ -f "$ROOT/jobs/q_phase4/gave_up" ]; do sleep 60; done
+until [ -f "$ROOT/jobs/q_phase3/done" ] || [ -f "$ROOT/jobs/q_phase3/gave_up" ]; do sleep 60; done
 python -m shallowend.datasets --check || { echo "DATA CHECK FAILED"; exit 2; }
 hw_for() { case $1 in ibims) echo 480x640 ;; kitti) echo 352x1216 ;; esac; }
 

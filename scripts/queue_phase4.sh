@@ -12,7 +12,7 @@ step() { "$@" || { echo "STEP FAILED: $*"; FAILED=1; }; }
 # macOS /bin/bash is 3.2: some errors (e.g. unbound variables) end the script with status 0. Only reaching the
 # last line counts as finished; anything else exits 3 so the supervisor retries.
 COMPLETED=0; trap '[ $COMPLETED = 1 ] || exit 3' EXIT
-until [ -f "$ROOT/jobs/q_phase3/done" ] || [ -f "$ROOT/jobs/q_phase3/gave_up" ]; do sleep 60; done
+until [ -f "$ROOT/jobs/q_phase3b/done" ] || [ -f "$ROOT/jobs/q_phase3b/gave_up" ]; do sleep 60; done  # after compression round 2
 python -m shallowend.datasets --check || { echo "DATA CHECK FAILED"; exit 2; }
 SCENES=$(python -c "from shallowend.datasets import sintel_scenes; print(' '.join(sintel_scenes()))") || { echo "NO SINTEL"; exit 2; }
 HALF=$(python -c "from shallowend.datasets import sintel_scenes; print(' '.join(sintel_scenes()[::2]))")
