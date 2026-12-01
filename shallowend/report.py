@@ -48,10 +48,13 @@ def pair_tag(label: str) -> tuple[str, str]:
     return size, rest.split(":", 1)[0]
 
 
-def deployment_spread() -> dict[tuple[str, str], dict[str, float]]:
-    """(size, dataset) -> upper 95% bounds of AbsRel_inv and |d delta1| over Apple's full-precision paths."""
+def deployment_spread(group: str = "phase0-floor") -> dict[tuple[str, str], dict[str, float]]:
+    """(size, dataset) -> upper 95% bounds of AbsRel_inv and |d delta1| over Apple's full-precision paths.
+
+    phase0-floor: the floor images (and the measurement floor, pair "a"). phase3-confirm-spread: the same paths on the
+    full test sets, against torch MPS FP32 (the round 2 reference), so round 2 is judged on the images it ran on."""
     spread = defaultdict(lambda: {"absrel_inv_hi": 0.0, "d_delta1_abs_hi": 0.0, "measurement_floor": 0.0})
-    for d in load("phase0-floor", "pair__"):
+    for d in load(group, "pair__"):
         size, tag = pair_tag(d["label"])
         key = (size, d["reference_config"]["dataset"])
         s = d["summary"]
@@ -169,7 +172,9 @@ def main() -> None:
     write_csv("phase3_mlx", compression_rows("phase3-mlx", spread))
     write_csv("phase3_bench", bench_rows("phase3-bench"))
     write_csv("phase3_confirm", eval_rows("phase3-confirm"))
-    write_csv("phase3_confirm_pairs", compression_rows("phase3-confirm", spread))
+    spread_full = deployment_spread("phase3-confirm-spread")
+    write_csv("deployment_spread_full", [{"size": k[0], "dataset": k[1], **v} for k, v in sorted(spread_full.items())])
+    write_csv("phase3_confirm_pairs", compression_rows("phase3-confirm", spread_full))
     write_csv("phase4_video", video_rows())
 
 
