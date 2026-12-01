@@ -104,22 +104,27 @@ def compression_rows(group: str, spread: dict) -> list[dict]:
                "verdict_fidelity": verdict(a["lo"], a["hi"], sp["absrel_inv_hi"]) if sp else "no floor yet",
                "git_commit": d["git_commit"][:12]}
         rows.append(row)
-    sizes = {}
+    sizes, fp16 = {}, {}
     for c in load("phase3-coreml-compress"):
         sizes[(c["size"], f"{c['height']}x{c['width']}", c["recipe"])] = c["package_bytes"]
+        fp16[(c["size"], f"{c['height']}x{c['width']}")] = c.get("source_bytes")
     for r in rows:
         if r["backend"] == "coreml":
             hw = {"ibims": "480x640", "kitti": "352x1216"}.get(r["dataset"])
             r["package_bytes"] = sizes.get((r["size"], hw, r["recipe"]))
+            r["fp16_package_bytes"] = fp16.get((r["size"], hw))
     return rows
 
 
-def eval_rows() -> list[dict]:
+def eval_rows(group: str = "phase1-eval") -> list[dict]:
     rows = []
-    for d in load("phase1-eval"):
+    for d in load(group):
+        if d.get("pair") or d.get("status", "ok") != "ok":
+            continue
         c, s = d["config"], d["summary"]
         rows.append({"size": c["size"], "dataset": c["dataset"], "backend": c["backend"], "device": c["device"],
-                     "precision": c["precision"], "compute_units": c["compute_units"], "n": c["n_items"],
+                     "precision": c["precision"], "compute_units": c["compute_units"], "recipe": c.get("recipe"),
+                     "n": c["n_items"],
                      **{k: v["mean"] for k, v in s.items()}, **{f"{k}_lo": v["lo"] for k, v in s.items()},
                      **{f"{k}_hi": v["hi"] for k, v in s.items()}, "git_commit": d["git_commit"][:12]})
     return rows
@@ -163,6 +168,8 @@ def main() -> None:
     write_csv("phase3_coreml", compression_rows("phase3-coreml", spread))
     write_csv("phase3_mlx", compression_rows("phase3-mlx", spread))
     write_csv("phase3_bench", bench_rows("phase3-bench"))
+    write_csv("phase3_confirm", eval_rows("phase3-confirm"))
+    write_csv("phase3_confirm_pairs", compression_rows("phase3-confirm", spread))
     write_csv("phase4_video", video_rows())
 
 
