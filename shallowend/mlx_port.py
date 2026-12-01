@@ -17,7 +17,9 @@ Cross-frame prefix pooling: in a multi-frame window, mlx-vlm averages each cross
 registers) over the frames with ``prefix.mean(axis=0)`` in the model's dtype. Those tokens carry the largest
 activations in the stream (about 1.2e3 at S, 1.4e4 at B, 1.3e5 at L), and in float16 the sum over 16 frames (mlx-vlm's
 default window) overflows for B and above, so every output is NaN even though no single value is out of range.
-``_pool_prefix_in_fp32`` (applied on import) takes that mean in float32 and casts back; in float32 it changes nothing.
+The unbuffered cache (CrossFrameCache.update) averages the same tokens over its ring, with the same problem (4
+frames are enough at H+). ``_pool_prefix_in_fp32`` (applied on import) takes both means in float32 and casts back; in
+float32 it changes nothing.
 """
 
 from __future__ import annotations
@@ -46,8 +48,36 @@ def _pool_prefix_in_fp32() -> None:
 
     if getattr(E.DINOv3Trunk.encode, "_shallowend_fp32_pool", False):
         return
-    if "pooled = prefix.mean(axis=0, keepdims=True)" not in inspect.getsource(E.DINOv3Trunk.encode):
-        raise RuntimeError("mlx-vlm DINOv3Trunk.encode changed; review _pool_prefix_in_fp32")
+    if "pooled = prefix.mean(axis=0, keepdims=True)" not in inspect.getsource(E.DINOv3Trunk.encode) \
+            or "pooled = prefixes[:count].mean(axis=0)" not in inspect.getsource(E.CrossFrameCache.update):
+        raise RuntimeError("mlx-vlm DINOv3Trunk.encode or CrossFrameCache.update changed; review _pool_prefix_in_fp32")
+
+    def update(self, index, block, prefix, key, value):  # CrossFrameCache.update (unbuffered video), same change
+        if index not in self.layers:
+            _, heads, patches, dim = key.shape
+            shape = (1, heads, E.PREFIX_TOKENS + self.window * patches, dim)
+            self.layers[index] = (
+                0,
+                mx.zeros((self.window, *prefix.shape), dtype=prefix.dtype),
+                mx.zeros(shape, dtype=key.dtype),
+                mx.zeros(shape, dtype=value.dtype),
+            )
+        seen, prefixes, keys, values = self.layers[index]
+        slot = seen % self.window
+        count = min(seen + 1, self.window)
+        prefixes[slot] = prefix
+        pooled = prefixes[:count].astype(mx.float32).mean(axis=0).astype(prefix.dtype)
+        _, pooled_key, pooled_value = block.attn.project(block.norm1(pooled), None)
+
+        patches = key.shape[2]
+        start = E.PREFIX_TOKENS + slot * patches
+        keys[:, :, start : start + patches] = key
+        values[:, :, start : start + patches] = value
+        keys[:, :, : E.PREFIX_TOKENS] = pooled_key
+        values[:, :, : E.PREFIX_TOKENS] = pooled_value
+        self.layers[index] = (seen + 1, prefixes, keys, values)
+        end = E.PREFIX_TOKENS + count * patches
+        return keys[:, :, :end], values[:, :, :end]
 
     def encode(self, x, *, independent=False, cache=None):
         patches = self.patch_embed(x.astype(self.patch_embed.proj.weight.dtype))
@@ -80,6 +110,7 @@ def _pool_prefix_in_fp32() -> None:
 
     encode._shallowend_fp32_pool = True
     E.DINOv3Trunk.encode = encode
+    E.CrossFrameCache.update = update
 
 
 _pool_prefix_in_fp32()
