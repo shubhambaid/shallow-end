@@ -70,6 +70,42 @@ const mlxFaster = benchBy.filter((b) => b.mlx32 && b.ref).map((b) => 1 - b.mlx32
 // "clearly": more than 5% faster than the GPU (run-to-run p90 sits within about 1% of the median).
 const aneWins = benchBy.filter((b) => b.ane && b.gpu && b.ane.median_ms < 0.95 * b.gpu.median_ms).map((b) => b.z);
 const allNeverBest = benchBy.length > 0 && benchBy.every((b) => b.best.compute_units !== "all");
+// Phase 3: compression screening on the floor splits (50 iBims-1 + 50 KITTI). Core ML on the GPU; MLX ":all" equals
+// ":enc" for the depth map (it adds only the focal estimator), so only ":enc" counts.
+const p3c = S.phase3_coreml ?? [], p3m = S.phase3_mlx ?? [];
+const sz = (z) => (z === "H" ? "H+" : z);
+const wholeRecipe = (r) => r.backend === "mlx" ? /^w\dg\d+:enc$/.test(r.recipe) : r.compute_units === "gpu" && /^(lin8|lin4b32|pal\d(g16)?):(all|enc)$/.test(r.recipe);
+const p3 = [...p3c, ...p3m].filter(wholeRecipe);
+const p3Name = (r) => `${r.backend === "mlx" ? `MLX ${r.recipe.replace(":enc", "")}` : `Core ML ${r.recipe.replace(":all", "")}`}`;
+const okVerdict = (v) => v === "within deployment spread" || v === "not distinguishable from deployment spread";
+const byRecipe = Object.values(p3.reduce((a, r) => ((a[`${r.backend}|${r.size}|${r.recipe}`] ??= []).push(r), a), {}));
+const lossless = byRecipe.filter((g) => g.length === 2 && g.every((r) => okVerdict(r.verdict_fidelity))).map((g) => g[0])
+  .sort((a, b) => "SBLH".indexOf(a.size) - "SBLH".indexOf(b.size));
+const worst = (g) => Math.max(...g.map((r) => (r.absrel_inv > 0 ? r.absrel_inv : Infinity)));
+const bestAt = (z, b) => byRecipe.filter((g) => g[0].size === z && g.length === 2 && bits(g[0].recipe) === b)
+  .reduce((best, g) => (!best || worst(g) < worst(best) ? g : best), null);
+const p3Sizes = ["S", "B", "L", "H"].filter((z) => byRecipe.some((g) => g[0].size === z && g.length === 2));
+const andList = (xs) => (xs.length < 2 ? xs.join("") : `${xs.slice(0, -1).join(", ")} and ${xs[xs.length - 1]}`);
+const best4 = p3Sizes.map((z) => ({ z, g: bestAt(z, 4) })).filter((x) => x.g);
+const best6 = p3Sizes.map((z) => ({ z, g: bestAt(z, 6) })).filter((x) => x.g);
+const lin8 = p3Sizes.map((z) => ({ z, r: p3c.find((r) => r.size === z && r.recipe === "lin8:all" && r.compute_units === "gpu" && r.dataset === "ibims") })).filter((x) => x.r?.absrel_inv > 0);
+const lin8Falls = lin8.length > 1 && lin8.every((x, i) => i === 0 || x.r.absrel_inv < lin8[i - 1].r.absrel_inv);
+const bf16Of = (z) => mlxPairs.find((r) => r.size === z && r.precision === "bf16" && r.dataset === "ibims")?.absrel_inv;
+const mlx8 = p3Sizes.map((z) => ({ z, r: p3m.find((r) => r.size === z && r.recipe === "w8g32:enc" && r.dataset === "ibims") })).filter((x) => x.r?.absrel_inv > 0);
+function bits(recipe) { const m = String(recipe).match(/(?:lin|pal|w)(\d+)/); return m ? +m[1] : 16; }
+// Sensitivity: one component at 4-bit palettization (Core ML, GPU, iBims-1).
+const sensOf = (z, c) => p3c.find((r) => r.size === z && r.recipe === `pal4:${c}` && r.compute_units === "gpu" && r.dataset === "ibims")?.absrel_inv;
+const sensSizes = ["S", "B", "L"].filter((z) => sensOf(z, "within") > 0);
+const mlxSensOf = (z, c) => p3m.find((r) => r.size === z && r.recipe === `w4g32:${c}` && r.dataset === "ibims")?.absrel_inv;
+const sensRows = [...p3c.filter((r) => r.compute_units === "gpu" && /^pal4:(within|cross|patch|reassemble|decoder|head|all)$/.test(r.recipe)),
+  ...p3m.filter((r) => /^w4g32:(within|cross|fov|enc)$/.test(r.recipe))];
+const pkgOf = (z, rec) => p3c.find((r) => r.size === z && r.recipe === rec && r.compute_units === "gpu" && r.dataset === "ibims")?.package_bytes;
+const p3Cols = [["size", "Size"], ["dataset", "Data"], ["backend", "Backend"], ["precision", "Base"], ["compute_units", "Units"], ["recipe", "Recipe"],
+  ["absrel_inv", "AbsRel_inv", 4], ["d_delta1_gt", "Δ δ1 (GT f)", 4], ["edge_f1_vs_ref", "Edge F1", 3], ["package_bytes", "Package bytes"], ["verdict_fidelity", "Verdict"]];
+const p3All = [...p3c, ...p3m];
+// The same compressed package on each compute unit, first 10 iBims-1 images (shallowend.diag_units).
+const du = site.diagUnits ?? [];
+const duOf = (z, rec) => du.find((d) => d.size === z && d.recipe === rec)?.units;
 const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"], ["precision", "Precision"], ["compute_units", "Units"],
   ["median_ms", "Median ms", 1], ["p90_ms", "p90 ms", 1], ["load_seconds", "Load s", 1], ["peak_footprint_bytes", "Peak bytes"]];
 ---
@@ -118,8 +154,11 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
       {ev.length > 0 && pathGap !== null && <li><strong>At full precision, the model size decides accuracy, not the backend.</strong> Paths of one size agree within {(100 * pathGap).toFixed(2)} points of δ1 on real ground truth (Core ML on the CPU aside); S to {sizeGapOf("ibims")?.big ?? "the largest"} is {sizeGapOf("ibims") ? (100 * sizeGapOf("ibims").gap).toFixed(0) : "?"} points on iBims-1.</li>}
       {benchBy.length > 0 && speedups.length > 0 && <li><strong>{bestBackends.join(" and ")} {bestBackends.length > 1 ? "are" : "is"} the fastest way to run it</strong>: {benchBy.map((b) => `${b.z} in ${b.best.median_ms.toFixed(0)} ms (${pathName(b.best)})`).join(", ")} per 640x480 frame on an M4 Pro, {Math.round(100 * Math.min(...speedups))} to {Math.round(100 * Math.max(...speedups))}% faster than PyTorch FP32 on the GPU.</li>}
       {mlxOverflow.length > 0 && <li><strong>Plain FP16 is not always safe.</strong> In the MLX port, {mlxOverflow.join(" and ")} overflows FP16 in its first encoder block and outputs nothing but NaN. Apple's Core ML export rescales activations to avoid exactly this.</li>}
+      {lossless.length > 0 && <li><strong>Compression is lossless only at 8 bits, and not always then.</strong> Of {byRecipe.filter((g) => g.length === 2).length} weight-compression recipes screened on {andList(p3Sizes.map(sz))}, {lossless.length} stay inside Apple's own full-precision spread: {lossless.map((r) => `${sz(r.size)} ${p3Name(r)}`).join(", ")}. The best 4-bit recipes still move depth by {pct(Math.min(...best4.map((x) => worst(x.g))), 1)} to {pct(Math.max(...best4.map((x) => worst(x.g))), 1)}.</li>}
+      {["B", "L"].some((z) => duOf(z, "lin8:all")?.ane?.absrel_inv) && <li><strong>A compressed Core ML file can be fine on one chip and broken on another.</strong> 8-bit packages of {["B", "L"].filter((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).map(sz).join(" and ")} are at most {pct(Math.max(...["B", "L"].flatMap((z) => [duOf(z, "lin8:all")?.cpu?.absrel_inv, duOf(z, "lin8:all")?.gpu?.absrel_inv]).filter(Boolean)), 1)} off FP32 on the CPU and GPU, and {pct(Math.min(...["B", "L"].map((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).filter(Boolean)), 0)} or more off on the Neural Engine.</li>}
+      {sensSizes.length > 0 && <li><strong>The encoder's within-frame blocks are where compression hurts.</strong> 4-bit palettization of just those blocks costs {sensSizes.map((z) => `${pct(sensOf(z, "within"), 0)} at ${sz(z)}`).join(", ")}; the decoder's reassemble stage takes the same treatment for under {pct(Math.max(...sensSizes.map((z) => sensOf(z, "reassemble"))), 1)}.</li>}
     </ol>
-    <p class="note">The compression and video results are still running; this list grows as each phase finishes.</p>
+    <p class="note">{p3Sizes.length > 0 ? `Compression is screened for ${andList(p3Sizes.map(sz))}${p3Sizes.length < 4 ? " (H+ is running)" : ""} on 100 floor images; ` : ""}the video results are still running. This list grows as each phase finishes.</p>
   </section>
 
   <h2><span class="num">1</span>The model</h2>
@@ -175,12 +214,56 @@ const benchCols = [["size", "Size"], ["backend", "Backend"], ["device", "Device"
   )}
 
   <h2 id="quantization"><span class="num">4</span>How far compression goes</h2>
-  <Chart name="pareto" title="Compression against fidelity"
-    caption="Each point is one recipe on iBims-1: Core ML palettization or linear quantization, MLX affine quantization. The shaded band is the spread between Apple's own full-precision paths; inside it, a compressed model is as faithful as an uncompressed one."
-    wide />
+  {p3.length === 0 ? (
+    <p class="pending">Core ML palettization and linear quantization, and MLX affine quantization, at 8 down to 4 bits per weight, for every size. Running.</p>
+  ) : (
+    <>
+      <p>Weights only, no retraining: Core ML's linear quantization (8 bit, or 4 bit in blocks of 32) and palettization (a lookup table of
+        2<sup>n</sup> values per tensor, or per group of 16 channels), and MLX's affine quantization in groups of 64 or 32. Each recipe is
+        screened on the 50 iBims-1 and 50 KITTI floor images against the FP32 reference. The bar is the floor's deployment spread: a
+        compressed model that differs from FP32 no more than Apple's own FP16 and bf16 paths do is as good as uncompressed.</p>
+      <Chart name="pareto" title="Compression against fidelity, iBims-1"
+        caption="Each point is one recipe. Hollow: Core ML recipes that compress the encoder only. Green band: the spread between Apple's own full-precision paths for that size. MLX compresses the encoder's linear layers on its FP16 port (bf16 for L, where FP16 overflows). Core ML runs on the GPU; see below for why 4-bit grouped palettization looks so bad there."
+        rows={p3All} columns={p3Cols} wide />
+      <div class="finding">
+        <p><strong>{lossless.length > 0 ? `Only ${lossless.length} of ${byRecipe.filter((g) => g.length === 2).length} recipes are lossless on both datasets` : "No recipe is lossless on both datasets"}{lossless.length > 0 ? `: ${lossless.map((r) => `${sz(r.size)} ${p3Name(r)}`).join(", ")}` : ""}.</strong> {lossless.length > 0 && lossless.every((r) => bits(r.recipe) === 8) && "All of them are 8 bit. "}{lin8Falls && `Bigger models take 8 bits better: Core ML's 8-bit linear quantization moves depth by ${lin8.map((x) => `${pct(x.r.absrel_inv)} at ${sz(x.z)}`).join(", ")}.`}</p>
+        {best4.length > 0 && <p><strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by {best4.map((x) => `${pct(worst(x.g), 1)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.{best6.length > 0 && ` The best 6-bit recipes: ${best6.map((x) => `${pct(worst(x.g), 1)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.`}</p>}
+        {mlx8.length > 0 && <p><strong>MLX's grouped 8 bit is the most faithful 8-bit recipe at S and B</strong> ({mlx8.filter((x) => x.z !== "L").map((x) => `${pct(x.r.absrel_inv)} at ${sz(x.z)}`).join(", ")}, against {lin8.filter((x) => x.z === "S" || x.z === "B").map((x) => `${pct(x.r.absrel_inv)}`).join(" and ")} for Core ML's 8-bit linear). At L it inherits the error of its bf16 base{bf16Of("L") ? ` (bf16 alone is ${pct(bf16Of("L"))} off FP32 on iBims-1)` : ""}, so Core ML's 8 bit wins there.</p>}
+      </div>
+      {du.length > 0 && (
+        <div class="finding">
+          <p><strong>The same compressed file can be accurate on one chip and broken on another.</strong> Core ML decodes compressed weights
+            with a different kernel on the CPU, the GPU and the Neural Engine. Running one file on all three separates the file's own error
+            from the kernel's. On the first 10 iBims-1 images:</p>
+          <ul>
+            {["S", "B"].filter((z) => duOf(z, "pal4g16:all")?.gpu?.absrel_inv).map((z) => { const u = duOf(z, "pal4g16:all");
+              return <li>{sz(z)} with 4-bit palettization in groups of 16 is {pct(u.cpu?.absrel_inv, 0)} off on the CPU and {pct(u.ane?.absrel_inv, 0)} on the Neural Engine, but {pct(u.gpu.absrel_inv, 0)} on the GPU. The recipe is bad; the GPU makes it {Math.round(u.gpu.absrel_inv / u.cpu.absrel_inv)} times worse.</li>; })}
+            {["B", "L"].filter((z) => duOf(z, "lin8:all")?.ane?.absrel_inv).map((z) => <li>{sz(z)} with 8-bit linear quantization is {pct(duOf(z, "lin8:all").cpu.absrel_inv)} off on the CPU and {pct(duOf(z, "lin8:all").gpu?.absrel_inv)} on the GPU, but {pct(duOf(z, "lin8:all").ane.absrel_inv, 0)} on the Neural Engine.</li>)}
+          </ul>
+          <p>An 8-bit package that passes on the GPU therefore says nothing about the Neural Engine. Test a compressed model on the unit
+            that will run it.</p>
+        </div>
+      )}
+    </>
+  )}
 
   <h2><span class="num">5</span>Which parts are sensitive</h2>
-  <p class="pending">One component at a time compressed hard (within-frame encoder blocks, cross-frame blocks, decoder, head, focal estimator) with the rest at full precision. Running.</p>
+  {sensSizes.length === 0 ? (
+    <p class="pending">One component at a time compressed hard (within-frame encoder blocks, cross-frame blocks, decoder, head, focal estimator) with the rest at full precision. Running.</p>
+  ) : (
+    <>
+      <p>One component at a time at 4-bit palettization (one lookup table per tensor, the harshest standard setting), the rest at FP16,
+        Core ML on the GPU, iBims-1.</p>
+      <Chart name="sensitivity" title="Damage from compressing one component"
+        caption="Difference from FP32 when only that component is palettized to 4 bits. 'Everything' compresses the whole model the same way. The table adds KITTI, the package sizes and the MLX runs (4 bits, groups of 32)."
+        rows={sensRows} columns={p3Cols} wide />
+      <div class="finding">
+        <p><strong>The within-frame encoder blocks carry the damage.</strong> Compressed alone they move depth by {sensSizes.map((z) => `${pct(sensOf(z, "within"), 0)} at ${sz(z)}`).join(", ")}; the cross-frame blocks by {sensSizes.map((z) => `${pct(sensOf(z, "cross"), 0)}`).join(", ")}. The patch embedding, the decoder's reassemble stage and the depth head each cost {pct(Math.min(...sensSizes.flatMap((z) => ["patch", "reassemble", "head"].map((c) => sensOf(z, c)))), 1)} to {pct(Math.max(...sensSizes.flatMap((z) => ["patch", "reassemble", "head"].map((c) => sensOf(z, c)))), 1)}.</p>
+        {mlxSensOf("B", "within") && mlxSensOf("B", "cross") && <p><strong>With grouped 4 bit, the cross-frame blocks cost as much as the within-frame ones</strong>, though they hold fewer weights (compressing them alone leaves B's package at {(pkgOf("B", "pal4:cross") / 2 ** 20).toFixed(0)} MiB, against {(pkgOf("B", "pal4:within") / 2 ** 20).toFixed(0)} MiB for the within-frame blocks). MLX at 4 bits in groups of 32, one component at a time: {sensSizes.filter((z) => mlxSensOf(z, "cross")).map((z) => `${sz(z)} ${pct(mlxSensOf(z, "cross"), 1)} for the cross-frame blocks against ${pct(mlxSensOf(z, "within"), 1)} for the within-frame ones`).join(", ")}.</p>}
+        <p>So the obvious mixed recipe is to keep the encoder blocks at 8 bits and compress the rest harder. That is the next round.</p>
+      </div>
+    </>
+  )}
 
   <h2 id="video"><span class="num">6</span>Video stability</h2>
   <p class="pending">Jitter along ground-truth motion on Sintel and flicker on real public clips, for every video mode and the best compressed variants. Running.</p>

@@ -80,20 +80,62 @@ const renderers = {
         channels: { pair: "pair", dataset: "dataset" } })] });
   },
   pareto(el) {
-    const rows = [...(S.phase3_coreml ?? []), ...(S.phase3_mlx ?? [])].filter((r) => r.absrel_inv > 0 && r.dataset === "ibims");
+    // Whole-model (or whole-encoder) recipes on iBims-1, Core ML on the GPU. MLX ":all" adds only the focal estimator,
+    // which does not touch the depth map, so it duplicates ":enc" and is left to the table.
+    const rows = paretoRows("ibims");
     if (!rows.length) return null;
-    const spread = (S.deployment_spread ?? []).filter((r) => r.dataset === "ibims");
-    const hi = Math.max(...spread.map((r) => r.absrel_inv_hi), 1e-4);
-    return Plot.plot({ ...base(el, 0.62),
-      x: { label: "bits per weight (nominal recipe)", grid: true },
-      y: { type: "log", label: "inverse-depth AbsRel vs FP32 reference (log)", grid: true, tickFormat: pctTick },
-      color: sizeColor(), symbol: { domain: ["coreml", "mlx"], legend: true },
-      marks: [Plot.rectY([{ y1: 1e-5, y2: hi }], { x1: 2, x2: 16.5, y1: "y1", y2: "y2", fill: css("--good"), fillOpacity: 0.12 }),
-              Plot.text([{ x: 16.3, y: hi }], { x: "x", y: "y", text: () => "Apple's own full-precision paths", textAnchor: "end", dy: -6, fill: css("--good") }),
-              Plot.dot(rows, { x: (r) => bits(r.recipe), y: "absrel_inv", stroke: "size", symbol: "backend", r: 4.5, strokeWidth: 1.6, tip: true,
-                channels: { recipe: "recipe", units: "compute_units" } })] });
+    const sizes = ["S", "B", "L", "H+"].filter((s) => rows.some((r) => r.sz === s));
+    const band = (S.deployment_spread ?? []).filter((r) => r.dataset === "ibims").map((r) => ({ sz: sizeLabel(r.size), hi: r.absrel_inv_hi }))
+      .filter((r) => sizes.includes(r.sz));
+    const lo = Math.min(...rows.map((r) => r.absrel_inv), ...band.map((b) => b.hi)) / 1.6;
+    const fams = FAMILIES.filter((f) => rows.some((r) => r.fam === f));
+    const narrow = W(el) < 640;
+    const facet = narrow ? "fy" : "fx";
+    const tipCh = { recipe: "recipe", AbsRel: (r) => pctTick(r.absrel_inv), MiB: (r) => (r.package_bytes ? (r.package_bytes / 2 ** 20).toFixed(0) : "") };
+    const dot = (data, filled) => Plot.dot(data, { [facet]: "sz", x: "bits", dx: (r) => FAM_DX[r.fam], y: "absrel_inv", r: 4.5, strokeWidth: 1.6,
+      ...(filled ? { fill: "fam" } : { stroke: "fam" }), tip: true, channels: tipCh });
+    return Plot.plot({ ...base(el, 0.5), ...(narrow ? { height: 60 + 190 * sizes.length, marginRight: 36 } : {}), marginLeft: 64, marginTop: 28,
+      ...(narrow ? { fy: { domain: sizes, label: null, padding: 0.18 } } : { fx: { domain: sizes, label: null, axis: "top" } }),
+      x: { domain: [4, 5, 6, 8], type: "point", label: "bits per weight", padding: 0.4 },
+      y: { type: "log", label: "difference from FP32 (inverse-depth AbsRel, log)", labelAnchor: "center", grid: true,
+        ticks: (narrow ? [1e-3, 1e-1, 10] : [1e-3, 1e-2, 1e-1, 1, 10, 100]).filter((t) => t >= lo / 2), tickFormat: pctTick,
+        domain: [lo, Math.max(...rows.map((r) => r.absrel_inv)) * 1.2] },
+      color: { domain: fams, range: fams.map((f) => FAM_COLOR[f]()), legend: true },
+      marks: [Plot.frame({ stroke: css("--border") }), Plot.rectY(band, { [facet]: "sz", y1: lo, y2: "hi", fill: css("--good"), fillOpacity: 0.13 }),
+              dot(rows.filter((r) => !r.encOnly), true), dot(rows.filter((r) => r.encOnly), false)] });
+  },
+  sensitivity(el) {
+    // One component at 4-bit palettization (Core ML, GPU), the rest FP16; "everything" is pal4:all.
+    const rows = (S.phase3_coreml ?? []).filter((r) => r.compute_units === "gpu" && r.dataset === "ibims" && r.absrel_inv > 0
+      && /^pal4:/.test(r.recipe) && COMPONENTS[r.recipe.split(":")[1]]).map((r) => ({ ...r, comp: COMPONENTS[r.recipe.split(":")[1]], sz: sizeLabel(r.size) }));
+    if (!rows.length) return null;
+    const order = Object.values(COMPONENTS).filter((c) => rows.some((r) => r.comp === c));
+    const narrow = W(el) < 640;
+    return Plot.plot({ ...base(el, 0.5), height: 70 + 44 * order.length, marginLeft: narrow ? 172 : 190, marginRight: 28,
+      x: { type: "log", label: "difference from FP32 (AbsRel, log)", grid: true, tickFormat: pctTick, ticks: narrow ? [1e-2, 1, 100] : [1e-3, 1e-2, 1e-1, 1, 10] },
+      y: { domain: order, label: null },
+      color: { ...sizeColor(), domain: SIZES.filter((z) => rows.some((r) => r.size === z)) },
+      marks: [Plot.ruleY(rows, Plot.groupY({ x1: "min", x2: "max" }, { y: "comp", x: "absrel_inv", stroke: css("--border") })),
+              Plot.dot(rows, { x: "absrel_inv", y: "comp", fill: "size", r: 4.5, tip: true,
+                channels: { recipe: "recipe", "MiB": (r) => (r.package_bytes / 2 ** 20).toFixed(0) } })] });
   },
 };
+
+const COMPONENTS = { patch: "Patch embedding", within: "Within-frame encoder blocks", cross: "Cross-frame encoder blocks",
+  reassemble: "Decoder: reassemble", decoder: "Decoder: fusion", head: "Depth head", all: "Everything" };
+const FAMILIES = ["Core ML linear", "Core ML palettized", "Core ML palettized, groups of 16", "MLX affine, groups of 64", "MLX affine, groups of 32"];
+const FAM_COLOR = { "Core ML linear": () => css("--series-1"), "Core ML palettized": () => css("--series-2"),
+  "Core ML palettized, groups of 16": () => css("--series-4"), "MLX affine, groups of 64": () => css("--series-3"), "MLX affine, groups of 32": () => css("--series-5") };
+const FAM_DX = { "Core ML linear": -12, "Core ML palettized": -6, "Core ML palettized, groups of 16": 0, "MLX affine, groups of 64": 6, "MLX affine, groups of 32": 12 };
+const famOf = (r) => r.backend === "mlx" ? (/g64/.test(r.recipe) ? "MLX affine, groups of 64" : "MLX affine, groups of 32")
+  : r.recipe.startsWith("lin") ? "Core ML linear" : /^pal\d+g/.test(r.recipe) ? "Core ML palettized, groups of 16" : "Core ML palettized";
+// Recipes that compress the whole model (Core ML) or every encoder Linear (MLX); "mx" (MLX's mxfp4) and W8A8 stay in the table.
+function paretoRows(ds) {
+  const cml = (S.phase3_coreml ?? []).filter((r) => r.compute_units === "gpu" && /^(lin8|lin4b32|pal\d+(g16)?):(all|enc)$/.test(r.recipe));
+  const mlx = (S.phase3_mlx ?? []).filter((r) => /^w\dg\d+:enc$/.test(r.recipe));
+  return [...cml, ...mlx].filter((r) => r.dataset === ds && r.absrel_inv > 0)
+    .map((r) => ({ ...r, sz: sizeLabel(r.size), bits: bits(r.recipe), fam: famOf(r), encOnly: r.backend === "coreml" && r.recipe.endsWith(":enc") }));
+}
 
 function pctTick(v) {
   const p = 100 * v;

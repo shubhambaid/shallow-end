@@ -42,6 +42,12 @@ const mlxValidate = existsSync(join(results, "phase2-mlx"))
       .map((f) => readJSON(join(results, "phase2-mlx", f)))
   : [];
 
+// One compressed package run on each compute unit (shallowend.diag_units): which unit's error is the package's own.
+const diagUnits = existsSync(join(results, "diag-units"))
+  ? readdirSync(join(results, "diag-units")).filter((f) => f.includes("__") && f.endsWith(".json") && !f.includes("-floor__"))
+      .map((f) => readJSON(join(results, "diag-units", f)))
+  : [];
+
 let commit = "unknown";
 try { commit = execSync("git rev-parse --short HEAD", { cwd: repo }).toString().trim(); } catch {}
 
@@ -56,6 +62,8 @@ const site = {
   cpuDiagnostic: diag.map((d) => ({ size: d.size, dataset: d.dataset, n: d.n_items, results: d.results })),
   mlxValidate: mlxValidate.map((d) => ({ size: d.size, worst_block_rel_max: d.worst_block.rel_max,
     final_absrel_inv_max: d.final_absrel_inv_max, focal_rel_diff_max: d.focal_rel_diff_max })),
+  diagUnits: diagUnits.map((d) => ({ size: d.size, dataset: d.dataset, recipe: d.recipe,
+    units: Object.fromEntries(Object.entries(d.units).map(([u, v]) => [u, v.status === "ok" ? { n: v.n, absrel_inv: v.absrel_inv_mean } : { status: v.status }])) })),
   clips: Object.fromEntries(Object.entries(clips).map(([k, v]) => [k, { page: v.page, license: v.license,
     artist: (v.artist_html ?? "").replace(/<[^>]+>/g, "").trim(), role: v.role }])),
 };
