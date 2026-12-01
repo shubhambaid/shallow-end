@@ -105,7 +105,7 @@ const best6 = p3Sizes.map((z) => ({ z, g: bestAt(z, 6) })).filter((x) => x.g);
 const cmlOf = (z, rec, ds = "ibims", u = "gpu") => p3c.find((r) => r.size === z && r.recipe === rec && r.compute_units === u && r.dataset === ds && r.absrel_inv > 0);
 const lin8 = p3Sizes.map((z) => cmlOf(z, "lin8:all")).filter(Boolean);
 const lin8Falls = lin8.length > 1 && lin8.every((r, i) => i === 0 || r.absrel_inv < lin8[i - 1].absrel_inv);
-const mlx8 = ["S", "B"].map((z) => p3m.find((r) => r.size === z && r.recipe === "w8g32:enc" && r.dataset === "ibims" && r.absrel_inv > 0)).filter(Boolean);
+const mlx8 = ["S", "B", "H"].map((z) => p3m.find((r) => r.size === z && r.recipe === "w8g32:enc" && r.dataset === "ibims" && r.absrel_inv > 0)).filter(Boolean);
 const mlx8L = p3m.find((r) => r.size === "L" && r.recipe === "w8g32:enc" && r.dataset === "ibims" && r.absrel_inv > 0);
 const bf16L = mlxPairs.find((r) => r.size === "L" && r.precision === "bf16" && r.dataset === "ibims");
 const p3N = byRecipe[0] ? v1(C(byRecipe[0][0], "n"), "int") : "";
@@ -139,7 +139,7 @@ const phases = [
   ["0 Noise floor", floorComplete ? "done" : "running"],
   ["1 Backends", ev.length ? "done" : "running"],
   ["2 MLX", mlxv.length ? "done" : "running"],
-  ["3 Compression", confirmSizes.length === 4 ? "done" : `${andList(p3Sizes.map(sz))} screened${p3Sizes.length < 4 ? `; ${andList(SIZES.filter((z) => !p3Sizes.includes(z)).map(sz))} running` : ""}; full-split check queued`],
+  ["3 Compression", confirmSizes.length === 4 ? "done" : `${andList(p3Sizes.map(sz))} screened${p3Sizes.length < 4 ? `; ${andList(SIZES.filter((z) => !p3Sizes.includes(z)).map(sz))} running` : ""}; full-split check ${confirmSizes.length ? "running" : "queued"}`],
   ["4 Video", "queued"],
 ];
 
@@ -177,7 +177,7 @@ if (mlxOverflow.length) tldr.push(`<strong>Plain FP16 is not always safe.</stron
   ${n("max", fp16sOver.map((r) => C(r, "absrel_inv")), "pct2")} on the floor images, against ${n("min", mlxOf("bf16").filter((r) => fp16sOver.some((f) => f.size === r.size)).map((r) => C(r, "absrel_inv")), "pct2")}
   or more for bf16. The MLX patch is in the repository (upstream/mlx-vlm).` : ""}`);
 if (byRecipe.length) tldr.push(`<strong>Compression reaches the deployment spread only at 8 bits.</strong> Of ${n("count", byRecipe.map((g) => R(g[0])), "int")}
-  recipe and size combinations screened on ${andList(p3Sizes.map(sz))}, ${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} are within the spread on both datasets`
+  recipe and size combinations screened on ${andList(p3Sizes.map(sz))}, ${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} ${strict.length > 1 ? "are" : "is"} within the spread on both datasets (${andList(strict.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))})`
   : "none is clearly within the spread on both datasets"}${reach.length ? `; ${n("count", reach.map((g) => R(g[0])), "int")} are within it on one and indistinguishable from it on the other:
   ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}` : ""}. The best 4-bit recipe per size moves depth by ${best4.map((x) => `${worst(x.g)} (${sz(x.z)})`).join(", ")}.`);
 if (lin8Ane.length && duN) tldr.push(`<strong>A compressed Core ML file can be fine on one compute unit and broken on another of the same chip.</strong> On the first
@@ -187,7 +187,7 @@ if (sensSizes.length) tldr.push(`<strong>The encoder's within-frame blocks are w
   ${sensSizes.map((z) => `${v1(C(sens(z, "within"), "absrel_inv"), "pct0")} (${sz(z)})`).join(", ")}; the decoder's reassemble stage takes the same treatment for at most
   ${n("max", sensSizes.map((z) => C(sens(z, "reassemble"), "absrel_inv")), "pct1")}.`);
 const tldrNote = `${p3Sizes.length ? `Compression is screened on the floor images (${p3N} per dataset) for ${andList(p3Sizes.map(sz))}${p3Sizes.length < 4 ? ", with H+ running" : ""}.
-  Its check on the full test sets and the video results are queued.` : "Compression and video are running."} This list grows as each phase finishes.`;
+  ${confirmSizes.length ? "Its check on the full test sets is running; the video results are queued." : "Its check on the full test sets and the video results are queued."}` : "Compression and video are running."} This list grows as each phase finishes.`;
 
 // ---- Section prose ----------------------------------------------------------------------------------------------------
 const P = {};
@@ -232,7 +232,7 @@ P.ane = benchBy.some((b) => b.ane && b.gpu) ? `<strong>The Neural Engine is not 
 P.p3Intro = `Weights only, no retraining: Core ML's linear quantization (8 bit, or 4 bit in blocks of 32) and palettization (a lookup table of 2<sup>n</sup> values
   per tensor, or per group of 16 channels), and MLX's affine quantization in groups of 64 or 32. Each recipe is screened on the floor images (${p3N} iBims-1 and
   ${p3N} KITTI) against FP32 and judged against the deployment spread defined above.`;
-P.p3Verdict = byRecipe.length ? `<strong>${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} of ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes are within the deployment spread on both datasets`
+P.p3Verdict = byRecipe.length ? `<strong>${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} of ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes are within the deployment spread on both datasets: ${andList(strict.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}`
   : `None of the ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes is clearly within the deployment spread on both datasets`}.</strong>
   ${reach.length ? `${n("count", reach.map((g) => R(g[0])), "int")} are within it on one dataset and indistinguishable from it on the other:
   ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}${reach.every((g) => bits(g[0].recipe) === 8) ? ", all 8 bit" : ""}. The full test sets
@@ -242,10 +242,10 @@ P.p3Verdict = byRecipe.length ? `<strong>${strict.length ? `${n("count", strict.
 P.p3Bits = best4.length ? `<strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by
   ${best4.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.${best6.length ? ` The best 6-bit recipes:
   ${best6.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.` : ""}` : "";
-const lin8SB = lin8.filter((r) => r.size === "S" || r.size === "B");
+const lin8SB = mlx8.map((r) => lin8.find((c) => c.size === r.size)).filter(Boolean);
 P.p3Mlx = mlx8.length && lin8SB.length ? `<strong>MLX's 8 bit in groups of 32 is the most faithful 8-bit recipe at ${andList(mlx8.map((r) => sz(r.size)))}</strong>
-  (${mlx8.map((r) => `${v1(C(r, "absrel_inv"), "pct2")} at ${sz(r.size)}`).join(", ")} on iBims-1, against ${lin8SB.map((r) => v1(C(r, "absrel_inv"), "pct2")).join(" and ")}
-  for Core ML's 8-bit linear).${mlx8L && bf16L && cmlOf("L", "lin8:all") ? ` At L it starts from bf16, which alone is ${v1(C(bf16L, "absrel_inv"), "pct2")} off FP32,
+  (${mlx8.map((r) => `${v1(C(r, "absrel_inv"), "pct2")} at ${sz(r.size)}`).join(", ")} on iBims-1, against ${andList(lin8SB.map((r) => v1(C(r, "absrel_inv"), "pct2")))}
+  for Core ML's 8-bit linear).${mlx8L && bf16L && mlx8L.precision === "bf16" && cmlOf("L", "lin8:all") ? ` At L it starts from bf16, which alone is ${v1(C(bf16L, "absrel_inv"), "pct2")} off FP32,
   and lands at ${v1(C(mlx8L, "absrel_inv"), "pct2")}, so Core ML's 8 bit (${v1(C(cmlOf("L", "lin8:all"), "absrel_inv"), "pct2")}) wins there.` : ""}` : "";
 P.units = (lin8Ane.length || pal4gGpu.length) && duN ? `<strong>The same compressed file can be accurate on one compute unit and broken on another.</strong> Core ML
   decodes compressed weights with a different kernel on the CPU, the GPU and the Neural Engine, all on the same chip. Running one file on all three separates

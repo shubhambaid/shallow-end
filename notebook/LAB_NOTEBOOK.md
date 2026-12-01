@@ -225,3 +225,11 @@ redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed b
 - Core ML: apple/coremltools#2932 (compressed packages give unit-dependent results: lin8 on CPU_AND_NE, pal4g16 on CPU_AND_GPU) and #2933 (`get_weights_metadata` AttributeError on list-valued inputs). No earlier duplicates found by search.
 - MLX: Neywa-Labs/mlx-vlm#2864 (the repo moved from Blaizzy/mlx-vlm), branch `depth-pro-2-float16` on shubhambaid/mlx-vlm, the patch applied unchanged on upstream main c745aa7 (the commit it was tested on); black and isort clean.
 - Hugging Face release: plan in docs/LICENSE_NOTES.md approved; upload only the artifacts that the round 2 full-split confirmation supports.
+
+## 2026-12-01 09:40 IST: Phase 3 round 1 finished (H+ screened); round 2 running
+- q_phase3 finished at 04:02 UTC with 0 failed steps; q_phase3b (full-split confirmation) started straight after.
+- H+ (floor splits; bar 0.16% iBims, 0.26% KITTI, the tightest of the four sizes): MLX w8g32 0.09% / 0.08% and w8g64 0.09% / 0.12%, both within the spread on both datasets, the first recipes to manage that at any size. Core ML lin8 on the GPU 0.26% / 0.28% (worse), pal6g16 0.73% / 0.92%, lin4b32 2.84% / 3.36%.
+- Both compute-unit bugs reproduce on H+: lin8 on CPU_AND_NE 66.6% (iBims) against 0.26% on the GPU; pal4g16 on CPU_AND_GPU 444% / 2292% against 19% / 7% on the Neural Engine.
+- H+ sensitivity was screened with pal4g16 per component on the GPU: decoder alone 415% / 1111%, within-frame 12% / 8%, cross-frame 5% / 9%. So the GPU palettization fault sits in the decoder's palettized convolutions, at least at H+. Worth a comment on coremltools#2932 (asked Shubham first).
+- MLX w4g32 sensitivity at H+ matches B: cross-frame 0.88% / 1.04%, within-frame 2.41% / 1.30%, FOV estimator 0.02% / 0.04% (free).
+- Site: names the strict recipes, adds H+ to the MLX 8-bit comparison, status shows the full-split check running.
