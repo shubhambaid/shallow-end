@@ -233,3 +233,11 @@ redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed b
 - H+ sensitivity was screened with pal4g16 per component on the GPU: decoder alone 415% / 1111%, within-frame 12% / 8%, cross-frame 5% / 9%. So the GPU palettization fault sits in the decoder's palettized convolutions, at least at H+. Worth a comment on coremltools#2932 (asked Shubham first).
 - MLX w4g32 sensitivity at H+ matches B: cross-frame 0.88% / 1.04%, within-frame 2.41% / 1.30%, FOV estimator 0.02% / 0.04% (free).
 - Site: names the strict recipes, adds H+ to the MLX 8-bit comparison, status shows the full-split check running.
+
+## 2026-12-01 10:05 IST: the GPU palettization fault follows spatial conv weights
+- Shubham said to post the H+ decoder finding on coremltools#2932 once double-checked. Checked on all three compute units first (diag_units, first 10 iBims-1 floor images, CPU as arbiter):
+  - H+ pal4g16 on reassemble + decoder + head: CPU 4.3%, GPU 442%, Neural Engine 4.1%. Control, H+ pal4g16 on the within-frame blocks: 11.3%, 11.4%, 11.3%.
+  - B pal4g16 on reassemble + decoder + head: CPU 8.6%, GPU 219%, Neural Engine 8.2%. Per part (CPU, GPU): reassemble 1.5%, 1.0%; decoder 5.8%, 323%; head 2.2%, 29%.
+- By op type (repro.py gained a filter on the consuming op and kernel size; synthetic input, B, compressed against uncompressed on CPU_ONLY; output in upstream/coreml/output_by_op.txt): conv_transpose (7 weights) and 1x1 conv (8) agree across units; 3x3 conv (21) is 0.012 on CPU and 2.51 on GPU; the 16x16 patch-embedding conv alone is 0.034 on CPU and 0.80 on GPU.
+- Not every 3x3 conv shows it alone: the one 768-channel 3x3 conv in reassemble does not visibly degrade the output.
+- Posted as https://github.com/apple/coremltools/issues/2932#issuecomment-7300716433.
