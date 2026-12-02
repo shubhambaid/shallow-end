@@ -281,3 +281,13 @@ redesigned as a sibling of the LoopTax note after Shubham's feedback, deployed b
 - Divisor 4 and a float32 decoder (Winograd on): 0 of 115 single frames (all 12 scenes), and 0 frames in both video modes on the 5 scenes that failed.
 - Correction to the 2026-12-01 21:35 entry: the decoder does not overflow because its features are large; the Winograd transform overflows.
 - MLX prohibits AI-written issues and PR descriptions (issue templates, PR template, AGENTS.md): no issue text drafted; Shubham would write it.
+
+## 2026-12-02 22:15 IST: H+ MLX 8-bit repair candidates
+- Four replacements for the released float16 w8g64 checkpoint, same 8-bit encoder, full test sets against the spread measured on them (bar 0.161% iBims-1, 0.270% KITTI), Sintel single images (every fifth frame, 115 frames), latency at 640x480 in one session (released fp16 re-timed: 519 ms, 0.94 GiB of weights):
+  - bf16: 0 non-finite; 0.241%, 0.336%, both worse; 519 ms.
+  - bf16d32 (bf16, float32 decoder): 0; 0.245%, 0.354%, both worse; 527 ms.
+  - fp16r32 (fp16, residual divisor 4, float32 decoder, stock LayerNorm eps): 0; 1.815%, 1.851%, both worse; 544 ms.
+  - fp16l32 (fp16; float32 only for the last encoder block, the reassemble stage that reads it, and the decoder): 0; 0.088% (upper 0.098%), 0.117% (upper 0.123%), both within; 529 ms, timed in a later session; 0.99 GiB.
+- fp16r32 failed because the divisor needs the LayerNorm eps divided by d^2, and eps is code, not a weight: in FP32 on 10 iBims-1 images, divisor 4 with scaled eps is 0.000% off, with stock eps 1.803%. My assumption that stock eps would not matter was wrong. PR #2864 scales it.
+- fp16l32 reloads with stock mlx_vlm.load bitwise equal. Every frame (221) of the five scenes that had failed: 0 with a non-finite pixel as single images, rolling 4 and buffered 16 (video with the prefix averaged in float32, as in PR #2864; stock mlx-vlm still needs that fix for video). scripts/check_h_every_frame.py.
+- Nothing replaced on the Hub: waiting for Shubham. L compressed packages freed on the Mac (30 of 30 match their recorded sizes locally; a stale rsync temp file from a killed copy had blocked the automatic check).
