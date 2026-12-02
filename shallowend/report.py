@@ -208,6 +208,10 @@ def main() -> None:
     spread_full = deployment_spread("phase3-confirm-spread")
     write_csv("deployment_spread_full", [{"size": k[0], "dataset": k[1], **v} for k, v in sorted(spread_full.items())])
     write_csv("phase3_confirm_pairs", compression_rows("phase3-confirm", spread_full))
+    if (RES / "phase5-h-repair").exists():  # H+ MLX candidates to replace the released float16 checkpoint
+        write_csv("phase5_h_repair_pairs", compression_rows("phase5-h-repair", spread_full))
+        write_csv("phase5_h_repair", eval_rows("phase5-h-repair"))
+        write_csv("phase5_h_repair_bench", bench_rows("phase5-h-repair-bench"))
     write_csv("phase4_video", video_rows())
     write_csv("phase4_modes", video_modes())
 

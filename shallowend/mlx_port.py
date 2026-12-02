@@ -187,6 +187,26 @@ def load_mlx(size: str, precision: str = "fp32"):
         model.fp16_divisor, model.fp32_peak = d, peak
         print(f"fp16s: FP32 peak {peak:.0f}, residual divisor {d:g}", flush=True)
         return model
+    if precision == "bf16d32":  # bf16, decoder in float32
+        model = _load(size, "bf16")
+        model.decoder.set_dtype(mx.float32)
+        mx.eval(model.parameters())
+        return model
+    if precision == "fp16r32":
+        # fp16s with the decoder in float32 (no float16 Winograd convolution there) and the stock LayerNorm eps: eps is
+        # code, not a weight, so this is exactly what a saved checkpoint gives when stock mlx-vlm loads it.
+        model = load_mlx(size, "fp32")
+        eps = [(b.norm1.eps, b.norm2.eps) for b in model.encoder.blocks]
+        d, peak = fp16_divisor(size, model)
+        divide_residual_stream(model, d)
+        for b, (e1, e2) in zip(model.encoder.blocks, eps):
+            b.norm1.eps, b.norm2.eps = e1, e2
+        cast(model, mx.float16)
+        model.decoder.set_dtype(mx.float32)
+        mx.eval(model.parameters())
+        model.fp16_divisor, model.fp32_peak = d, peak
+        print(f"fp16r32: FP32 peak {peak:.0f}, residual divisor {d:g}", flush=True)
+        return model
     return _load(size, precision)
 
 
