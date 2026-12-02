@@ -192,6 +192,16 @@ def load_mlx(size: str, precision: str = "fp32"):
         model.decoder.set_dtype(mx.float32)
         mx.eval(model.parameters())
         return model
+    if precision == "fp16l32":
+        # fp16 without any rescaling, float32 only where float16 overflows at H+: the last encoder block (its output
+        # passes 65504 on some inputs), the reassemble stage that reads it, and the decoder (Winograd convolution).
+        model = _load(size, "fp16")
+        reload = _load(size, "fp32")
+        model.encoder.blocks[-1] = reload.encoder.blocks[-1]
+        model.encoder.reassemble[-1] = reload.encoder.reassemble[-1]
+        model.decoder = reload.decoder
+        mx.eval(model.parameters())
+        return model
     if precision == "fp16r32":
         # fp16s with the decoder in float32 (no float16 Winograd convolution there) and the stock LayerNorm eps: eps is
         # code, not a weight, so this is exactly what a saved checkpoint gives when stock mlx-vlm loads it.
