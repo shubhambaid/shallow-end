@@ -19,7 +19,7 @@ const readCsv = (rel) => csvParse(readFileSync(join(results, rel), "utf8"), auto
 // JSON results without the bulky per-item lists and environment blocks (they stay in the files).
 const DROP = new Set(["machine", "runtime_state", "packages", "items", "frames", "absrel_inv_items"]);
 const slim = (o) => (Array.isArray(o) ? o.map(slim) : o && typeof o === "object"
-  ? Object.fromEntries(Object.entries(o).filter(([k]) => !DROP.has(k)).map(([k, v]) => [k, slim(v)])) : o);
+  ? Object.fromEntries(Object.entries(o).filter(([k, v]) => !(DROP.has(k) && typeof v !== "number")).map(([k, v]) => [k, slim(v)])) : o);
 const readJson = (rel) => (existsSync(join(results, rel)) ? { ...slim(JSON.parse(readFileSync(join(results, rel), "utf8"))), __f: rel } : null);
 const jsonDir = (dir, keep = () => true) => (existsSync(join(results, dir))
   ? readdirSync(join(results, dir)).filter((f) => f.endsWith(".json") && keep(f)).sort().map((f) => readJson(`${dir}/${f}`)) : []);
@@ -53,6 +53,7 @@ const site = {
   mlxValidate: jsonDir("phase2-mlx", (f) => f.startsWith("validate_")),
   // One compressed package run on each compute unit (shallowend.diag_units); the per-run files are left out.
   diagUnits: jsonDir("diag-units", (f) => !f.includes("-floor__")),
+  releaseCheck: readJson("release/shallowend-dp2-h-mlx-w8g64-sintel-single.json"),
   clips: Object.fromEntries(Object.entries(clips).filter(([k]) => k !== "__f").map(([k, v]) => [k, { page: v.page, license: v.license,
     artist: (v.artist_html ?? "").replace(/<[^>]+>/g, "").trim(), role: v.role }])),
 };

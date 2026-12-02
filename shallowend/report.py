@@ -164,6 +164,37 @@ def video_rows() -> list[dict]:
     return rows
 
 
+def video_modes() -> list[dict]:
+    """Medians per size, path and temporal mode over the sources every size ran (12 Sintel scenes, 3 clips).
+
+    mode: frame (one frame at a time), w4 (rolling window of 4), w16 (rolling window of 16), b16 (buffered windows of
+    16, overlap 4). A path that gave non-finite output on some sources has complete = 0 and its median covers only the
+    rest, so it is not comparable. jitter_vs_torch: relative gap to PyTorch FP32 on the GPU in the same mode."""
+    import statistics
+
+    data = [r for r in video_rows()]
+    shared = {r["source"] for r in data if r["size"] == "L"} & {r["source"] for r in data if r["size"] == "H"}
+    modes = {"frame": "frame", "w1": "frame", "unbuffered-w4": "w4", "w4": "w4", "unbuffered-w16": "w16", "buffered-w16k4": "b16"}
+    groups = defaultdict(list)
+    for r in data:
+        if r["source"] not in shared:
+            continue
+        backend, size, device, precision, mode = r["variant"].split("-", 4)
+        groups[(r["source"].split("/")[0], size, backend, device, precision, modes[mode])].append(r)
+    med = lambda rs, k: statistics.median(v) if (v := [r[k] for r in rs if r["status"] == "ok" and r[k] is not None]) else None
+    rows = []
+    for (kind, size, backend, device, precision, mode), rs in sorted(groups.items()):
+        rows.append({"kind": kind, "size": size, "backend": backend, "device": device, "precision": precision, "mode": mode,
+                     "n_sources": len(rs), "n_nonfinite": sum(r["status"] != "ok" for r in rs),
+                     "complete": int(all(r["status"] == "ok" for r in rs)), "jitter": med(rs, "jitter"),
+                     "flow_warped_log_change": med(rs, "flow_warped_log_change"), "fidelity_to_ref": med(rs, "fidelity_absrel_inv")})
+    torch = {(r["kind"], r["size"], r["mode"]): r["jitter"] for r in rows if (r["backend"], r["precision"]) == ("torch", "fp32")}
+    for r in rows:
+        ref = torch.get((r["kind"], r["size"], r["mode"]))
+        r["jitter_vs_torch"] = abs(r["jitter"] / ref - 1) if r["jitter"] and ref else None
+    return rows
+
+
 def main() -> None:
     spread = deployment_spread()
     write_csv("deployment_spread", [{"size": k[0], "dataset": k[1], **v} for k, v in sorted(spread.items())])
@@ -178,6 +209,7 @@ def main() -> None:
     write_csv("deployment_spread_full", [{"size": k[0], "dataset": k[1], **v} for k, v in sorted(spread_full.items())])
     write_csv("phase3_confirm_pairs", compression_rows("phase3-confirm", spread_full))
     write_csv("phase4_video", video_rows())
+    write_csv("phase4_modes", video_modes())
 
 
 if __name__ == "__main__":

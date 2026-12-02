@@ -133,6 +133,31 @@ const sensRows = [...p3c.filter((r) => r.compute_units === "gpu" && /^pal4:(with
   ...p3m.filter((r) => /^w4g32:(within|cross|fov|enc)$/.test(r.recipe))];
 const pbc = (z, c) => J(arch, ["sizes", z, "params_by_component", c]);
 
+// ---- Phase 3 round 2: full test sets, judged against the deployment spread measured on the same images ---------------
+const conf = (S.phase3_confirm_pairs ?? []).filter((r) => r.compute_units !== "ane" && r.absrel_inv > 0);
+const confG = Object.values(conf.reduce((a, r) => ((a[`${r.backend}|${r.size}|${r.recipe}`] ??= []).push(r), a), {})).filter((g) => g.length === 2);
+const confStrict = confG.filter((g) => g.every(within)), confReach = confG.filter((g) => g.every(reaches) && !g.every(within));
+const confName = (g) => `${sz(g[0].size)} ${p3Name(g[0])}`;
+const confN = Object.fromEntries(["ibims", "kitti"].map((d) => [d, conf.find((r) => r.dataset === d)]).filter(([, r]) => r).map(([d, r]) => [d, v1(C(r, "n"), "int")]));
+const confOf = (z, b, rec) => confG.find((g) => g[0].size === z && g[0].backend === b && g[0].recipe === rec);
+const pair2 = (g) => ["ibims", "kitti"].map((d) => `${v1(C(g.find((r) => r.dataset === d), "absrel_inv"), "pct2")} on ${DS[d]}`).join(" and ");
+const b3 = (z, b, rec, u) => (S.phase3_bench ?? []).find((r) => r.hw === "480x640" && r.size === z && r.backend === b && r.recipe === rec && (!u || r.compute_units === u));
+
+// ---- Phase 4: video. Medians over the sources every size ran; one row per size, path and temporal mode --------------
+const vAll = S.phase4_modes ?? [];
+const vs = vAll.filter((r) => r.kind === "sintel");
+const vT = (z, mode) => vs.find((r) => r.size === z && r.backend === "torch" && r.precision === "fp32" && r.mode === mode);
+const vCut = (mode, op) => { const xs = SIZES.map((z) => [vT(z, mode), vT(z, "frame")]);
+  const best = xs.reduce((a, p) => { const c = 1 - p[0].jitter / p[1].jitter, d = 1 - a[0].jitter / a[1].jitter; return (op === "max" ? c > d : c < d) ? p : a; });
+  return n("speedup", best.map((r) => C(r, "jitter")), "pct0"); };
+const vGap = vs.filter((r) => r.complete === 1 && typeof r.jitter_vs_torch === "number" && !(r.backend === "torch" && r.precision === "fp32"));
+const vBad = vs.filter((r) => r.n_nonfinite > 0);
+const vRuns = S.phase4_video ?? [];
+const vCols = [["kind", "Source"], ["size", "Size"], ["backend", "Backend"], ["device", "Device"], ["precision", "Precision"], ["mode", "Mode"],
+  ["n_sources", "Sources"], ["n_nonfinite", "Non-finite"], ["jitter", "Jitter", 4], ["flow_warped_log_change", "Flow-warped change", 4], ["fidelity_to_ref", "AbsRel_inv to ref", 4]];
+const chk = site.releaseCheck;
+const HF = "https://huggingface.co/shubhambaid/";
+
 // ---- Status -------------------------------------------------------------------------------------------------------
 const confirmSizes = SIZES.filter((z) => (S.phase3_confirm_pairs ?? []).some((r) => r.size === z));
 const phases = [
@@ -140,7 +165,7 @@ const phases = [
   ["1 Backends", ev.length ? "done" : "running"],
   ["2 MLX", mlxv.length ? "done" : "running"],
   ["3 Compression", confirmSizes.length === 4 ? "done" : `${andList(p3Sizes.map(sz))} screened${p3Sizes.length < 4 ? `; ${andList(SIZES.filter((z) => !p3Sizes.includes(z)).map(sz))} running` : ""}; full-split check ${confirmSizes.length ? "running" : "queued"}`],
-  ["4 Video", "queued"],
+  ["4 Video", vAll.length ? "done" : "queued"],
 ];
 
 // ---- TL;DR -------------------------------------------------------------------------------------------------------
@@ -176,18 +201,22 @@ if (mlxOverflow.length) tldr.push(`<strong>Plain FP16 is not always safe.</stron
   rescaling, written for MLX, makes ${andList([...new Set(fp16sOver.map((r) => sz(r.size)))])} at FP16 differ from FP32 by at most
   ${n("max", fp16sOver.map((r) => C(r, "absrel_inv")), "pct2")} on the floor images, against ${n("min", mlxOf("bf16").filter((r) => fp16sOver.some((f) => f.size === r.size)).map((r) => C(r, "absrel_inv")), "pct2")}
   or more for bf16. The MLX patch is in the repository (upstream/mlx-vlm).` : ""}`);
-if (byRecipe.length) tldr.push(`<strong>Compression reaches the deployment spread only at 8 bits.</strong> Of ${n("count", byRecipe.map((g) => R(g[0])), "int")}
-  recipe and size combinations screened on ${andList(p3Sizes.map(sz))}, ${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} ${strict.length > 1 ? "are" : "is"} within the spread on both datasets (${andList(strict.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))})`
-  : "none is clearly within the spread on both datasets"}${reach.length ? `; ${n("count", reach.map((g) => R(g[0])), "int")} are within it on one and indistinguishable from it on the other:
-  ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}` : ""}. The best 4-bit recipe per size moves depth by ${best4.map((x) => `${worst(x.g)} (${sz(x.z)})`).join(", ")}.`);
+if (confG.length) tldr.push(`<strong>Compression reaches the deployment spread only at 8 bits, and only for the larger models.</strong> Of ${n("count", confG.map((g) => R(g[0])), "int")}
+  recipe and size combinations checked on the full test sets, ${n("count", confStrict.map((g) => R(g[0])), "int")} are within the spread on both (${andList(confStrict.map(confName))})
+  and ${n("count", confReach.map((g) => R(g[0])), "int")} are within it on one and indistinguishable from it on the other (${andList(confReach.map(confName))}).
+  In the screening, the best 4-bit recipe per size moves depth by ${best4.map((x) => `${worst(x.g)} (${sz(x.z)})`).join(", ")}.`);
 if (lin8Ane.length && duN) tldr.push(`<strong>A compressed Core ML file can be fine on one compute unit and broken on another of the same chip.</strong> On the first
   ${duN} iBims-1 floor images, the 8-bit linear packages of ${andList(lin8Ane.map((d) => sz(d.size)))} are at most
   ${n("max", lin8Ane.flatMap((d) => [duV(d, "cpu"), duV(d, "gpu")]), "pct1")} off FP32 on the CPU and the GPU, and at least ${n("min", lin8Ane.map((d) => duV(d, "ane")), "pct0")} off on the Neural Engine.`);
 if (sensSizes.length) tldr.push(`<strong>The encoder's within-frame blocks are where compression hurts.</strong> 4-bit palettization of just those blocks moves depth by
   ${sensSizes.map((z) => `${v1(C(sens(z, "within"), "absrel_inv"), "pct0")} (${sz(z)})`).join(", ")}; the decoder's reassemble stage takes the same treatment for at most
   ${n("max", sensSizes.map((z) => C(sens(z, "reassemble"), "absrel_inv")), "pct1")}.`);
-const tldrNote = `${p3Sizes.length ? `Compression is screened on the floor images (${p3N} per dataset) for ${andList(p3Sizes.map(sz))}${p3Sizes.length < 4 ? ", with H+ running" : ""}.
-  ${confirmSizes.length ? "Its check on the full test sets is running; the video results are queued." : "Its check on the full test sets and the video results are queued."}` : "Compression and video are running."} This list grows as each phase finishes.`;
+if (vs.length) tldr.push(`<strong>Video steadiness comes from the temporal window, not the backend.</strong> Against one frame at a time, a rolling window of 4 frames cuts
+  jitter on Sintel by ${vCut("w4", "min")} to ${vCut("w4", "max")} depending on size, and buffered windows of 16 frames by ${vCut("b16", "min")} to ${vCut("b16", "max")}. In the same mode,
+  every path with complete results is within ${n("max", vGap.map((r) => C(r, "jitter_vs_torch")), "pct1")} of PyTorch.`);
+if (chk && vBad.length) tldr.push(`<strong>H+ in MLX at FP16 is not reliable.</strong> It returned NaN or inf on ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")}
+  Sintel scenes in video, and in single images on ${v1(J(chk, ["summary", "as_released", "scenes_affected"]), "int")} of ${v1(J(chk, ["n_scenes"]), "int")}, although every iBims-1 and KITTI output was finite.`);
+const tldrNote = "All experiments have run. Corrections are recorded in the lab notebook.";
 
 // ---- Section prose ----------------------------------------------------------------------------------------------------
 const P = {};
@@ -235,10 +264,28 @@ P.p3Intro = `Weights only, no retraining: Core ML's linear quantization (8 bit, 
 P.p3Verdict = byRecipe.length ? `<strong>${strict.length ? `${n("count", strict.map((g) => R(g[0])), "int")} of ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes are within the deployment spread on both datasets: ${andList(strict.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}`
   : `None of the ${n("count", byRecipe.map((g) => R(g[0])), "int")} recipes is clearly within the deployment spread on both datasets`}.</strong>
   ${reach.length ? `${n("count", reach.map((g) => R(g[0])), "int")} are within it on one dataset and indistinguishable from it on the other:
-  ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}${reach.every((g) => bits(g[0].recipe) === 8) ? ", all 8 bit" : ""}. The full test sets
-  (round 2) will narrow their intervals.` : ""} ${lin8Falls ? `Bigger models take 8 bits better: Core ML's 8-bit linear quantization moves depth by
+  ${andList(reach.map((g) => `${sz(g[0].size)} ${p3Name(g[0])}`))}${reach.every((g) => bits(g[0].recipe) === 8) ? ", all 8 bit" : ""}. The full test sets, below,
+  are the check that counts.` : ""} ${lin8Falls ? `Bigger models take 8 bits better: Core ML's 8-bit linear quantization moves depth by
   ${lin8.map((r) => `${v1(C(r, "absrel_inv"), "pct2")} at ${sz(r.size)}`).join(", ")} (iBims-1).` : ""}`
   : "";
+P.confirm = confG.length ? `<strong>On the full test sets, ${n("count", confStrict.map((g) => R(g[0])), "int")} recipes are within the spread on both.</strong> Round 2 ran the best
+  recipes on ${confN.ibims} iBims-1 and ${confN.kitti} KITTI images, against the spread measured on those same images. ${confStrict.map((g) => `${confName(g)}: ${pair2(g)} off FP32`).join("; ")}.
+  ${andList(confReach.map(confName))} are within it on one dataset and indistinguishable from it on the other. ${["S", "B"].map((z) => confOf(z, "mlx", "w8g32:enc")).filter(Boolean).map((g) => `${confName(g)} (${pair2(g)})`).join(" and ")}
+  reached the spread in the screening but are outside it on iBims-1 here.` : "";
+const bH = b3("H", "mlx", "w8g64:enc"), bHr = bench.find((r) => r.size === "H" && r.backend === "mlx" && r.precision === "fp16");
+const bL = b3("L", "coreml", "lin8:all", "gpu"), bLr = bench.find((r) => r.size === "L" && r.compute_units === "gpu");
+P.release = bH && bHr && bL && bLr ? `<strong>Smaller, not faster.</strong> The two released models run slower than their uncompressed versions: <a href="${HF}shallowend-dp2-h-mlx-w8g64">H+ MLX w8g64</a>
+  takes ${ms(bH)} per frame against ${ms(bHr)}, and <a href="${HF}shallowend-dp2-l-coreml-lin8">L Core ML lin8</a> takes ${ms(bL)} on the GPU against ${ms(bLr)}. Run the Core ML one on the GPU only, and
+  check the MLX one's output for NaN (see the video section).` : "";
+P.video = vs.length ? `<strong>More frames of context, less jitter.</strong> Median jitter on the ${v1(C(vT("S", "frame"), "n_sources"), "int")} Sintel scenes every size ran, PyTorch FP32, one frame at a time, then a rolling
+  window of 4 frames, then buffered windows of 16 frames: ${SIZES.map((z) => `${sz(z)} ${["frame", "w4", "b16"].map((m) => v1(C(vT(z, m), "jitter"), "f3")).join(", ")}`).join("; ")}.` : "";
+P.videoPaths = vGap.length ? `<strong>The backend hardly matters.</strong> In the same mode, the largest gap in median jitter between PyTorch FP32 and any bf16, Core ML or MLX path with complete results is
+  ${n("max", vGap.map((r) => C(r, "jitter_vs_torch")), "pct1")}.` : "";
+P.videoNan = vBad.length && chk ? `<strong>FP16 in MLX overflows in two places.</strong> First, mlx-vlm averages each frame's prefix tokens in FP16, and over a window of 16 frames that sum overflows for B and
+  larger; all MLX runs here take that average in FP32 (the fix is <a href="https://github.com/Neywa-Labs/mlx-vlm/pull/2864">proposed upstream</a>). Second, even with that fix, H+ returned NaN or inf on
+  ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")} Sintel scenes. It happens on single images too: the released 8-bit H+ model fails on ${v1(J(chk, ["summary", "as_released", "frames_affected"]), "int")} of
+  ${v1(J(chk, ["summary", "as_released", "frames"]), "int")} sampled frames, on up to ${v1(J(chk, ["summary", "as_released", "max_fraction"]), "pct0")} of the pixels. With the decoder in FP32,
+  ${v1(J(chk, ["summary", "decoder_fp32", "frames_affected"]), "int")} frames still fail. No other size and no PyTorch or Core ML video run gave a non-finite output.` : "";
 P.p3Bits = best4.length ? `<strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by
   ${best4.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.${best6.length ? ` The best 6-bit recipes:
   ${best6.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.` : ""}` : "";
@@ -294,7 +341,7 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
   <button class="theme-toggle" id="theme-toggle" aria-label="Toggle light or dark theme">theme</button>
 </header>
 <main>
-  <div class="banner"><strong>In progress.</strong> Results are added as each phase finishes, and the numbers here can still change. Hover a number to see the
+  <div class="banner"><strong>In progress.</strong> All experiments have run; the write-up is being finished and can still change. Hover a number to see the
     results file and row it comes from. <span class="meta">Built {site.built} from commit {site.commit}.</span></div>
   <section class="hero">
     <div class="kicker">Research note · Depth Pro 2 · Apple Silicon</div>
@@ -306,7 +353,7 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
   </section>
 
   <section id="tldr" class="tldr">
-    <h2>TL;DR so far</h2>
+    <h2>TL;DR</h2>
     <ol>{tldr.map((t) => <li set:html={t} />)}</ol>
     <p class="note" set:html={tldrNote} />
   </section>
@@ -364,13 +411,20 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
         {P.p3Bits && <p set:html={P.p3Bits} />}
         {P.p3Mlx && <p set:html={P.p3Mlx} />}
       </div>
+      {P.confirm && (
+        <div class="finding">
+          <p set:html={P.confirm} />
+          {P.release && <p set:html={P.release} />}
+          <DataTable rows={conf} columns={p3Cols} label="Show the full-test-set check" />
+        </div>
+      )}
       {P.units && (
         <div class="finding">
           <p set:html={P.units} />
           <ul>{unitItems.map((t) => <li set:html={t} />)}</ul>
           <p>An 8-bit package that passes on the GPU therefore says nothing about the Neural Engine. Test a compressed model on the compute unit
             that will run it.</p>
-          <DataTable rows={duRows} columns={duCols} label="Show the per-unit check" />
+          <DataTable rows={duRows} columns={duCols} label="Show the per-unit check" source="diag-units/" />
         </div>
       )}
     </>
@@ -394,9 +448,24 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
     </>
   )}
 
-  <!-- Video stability and "What to use" appear here once their results are in. -->
+  {vs.length > 0 && (
+    <>
+      <h2 id="video"><span class="num">6</span>Video</h2>
+      <p set:html={`Every size ran on Sintel scenes and three public clips (${n("count", vRuns.map(R), "int")} runs). Jitter compares consecutive frames along the true motion after one
+        scale-and-shift fit per video, so it does not reward or punish the model's guess of the scene's overall scale. That guess changes with the window, so metric accuracy on
+        Sintel is not used to rank the modes. In two of the scenes (cave_2 and sleeping_1) the camera zooms, while the video interface takes one focal length per clip.`} />
+      <Chart name="video" title="Jitter by temporal mode"
+        caption="Each dot is one path (PyTorch, Core ML or MLX) at one size, median over the Sintel scenes every size ran. H+ in MLX is missing from the video modes because some of its scenes are not finite. The table adds the clips and the flow-warped change."
+        rows={vAll} columns={vCols} wide />
+      <div class="finding">
+        <p set:html={P.video} />
+        <p set:html={P.videoPaths} />
+        {P.videoNan && <p set:html={P.videoNan} />}
+      </div>
+    </>
+  )}
 
-  <h2><span class="num">6</span>Limitations</h2>
+  <h2><span class="num">7</span>Limitations</h2>
   <ul>
     <li>One machine, a Mac mini with an M4 Pro and 24 GB. Other chips are untested: speeds will differ, and fidelity may too, since section 4 shows
       that it depends on the compute unit's kernels.</li>
@@ -406,7 +475,7 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
     <li>Weight compression only, with no retraining or calibration-aware fine-tuning.</li>
   </ul>
 
-  <h2 id="reproduce"><span class="num">7</span>Reproduce it</h2>
+  <h2 id="reproduce"><span class="num">8</span>Reproduce it</h2>
   <pre><code>git clone {repo} && cd shallow-end
 uv sync --frozen --extra mac            # Apple Silicon Mac
 python scripts/download_models.py       # pinned weights, sha256 recorded

@@ -112,15 +112,30 @@ const renderers = {
     const order = Object.values(COMPONENTS).filter((c) => rows.some((r) => r.comp === c));
     const narrow = W(el) < 640;
     return Plot.plot({ ...base(el, 0.5), height: 70 + 44 * order.length, marginLeft: narrow ? 172 : 190, marginRight: 28,
-      x: { type: "log", label: "difference from FP32 (AbsRel, log)", grid: true, tickFormat: pctTick, ticks: narrow ? [1e-2, 1, 100] : [1e-3, 1e-2, 1e-1, 1, 10] },
+      x: { type: "log", label: "difference from FP32 (AbsRel, log)", grid: true, tickFormat: pctTick, ticks: (narrow ? [1e-2, 1, 100] : [1e-3, 1e-2, 1e-1, 1, 10])
+          .filter((v) => v >= Math.min(...rows.map((r) => r.absrel_inv)) && v <= Math.max(...rows.map((r) => r.absrel_inv))) },
       y: { domain: order, label: null },
       color: { ...sizeColor(), domain: SIZES.filter((z) => rows.some((r) => r.size === z)) },
       marks: [Plot.ruleY(rows, Plot.groupY({ x1: "min", x2: "max" }, { y: "comp", x: "absrel_inv", stroke: css("--border") })),
               Plot.dot(rows, { x: "absrel_inv", y: "comp", fill: "size", r: 4.5, tip: true,
                 channels: { recipe: "recipe", "MiB": (r) => (r.package_bytes / 2 ** 20).toFixed(0) } })] });
   },
+  video(el) {
+    // Median jitter over the Sintel scenes every size ran. Paths with non-finite output on some scenes are left to the table.
+    const rows = (S.phase4_modes ?? []).filter((r) => r.kind === "sintel" && r.complete === 1 && r.jitter > 0)
+      .map((r) => ({ ...r, label: VIDEO_MODES[r.mode] }));
+    if (!rows.length) return null;
+    const order = Object.values(VIDEO_MODES).filter((m) => rows.some((r) => r.label === m));
+    return Plot.plot({ ...base(el, 0.4), height: 100 + 50 * order.length, marginLeft: W(el) < 640 ? 130 : 170,
+      x: { label: "median jitter on Sintel (lower is steadier)", grid: true, zero: true, ticks: 5 },
+      y: { domain: order, label: null }, color: sizeColor(),
+      marks: [Plot.ruleY(rows, Plot.groupY({ x1: "min", x2: "max" }, { y: "label", x: "jitter", stroke: css("--border") })),
+              Plot.dot(rows, { x: "jitter", y: "label", fill: "size", r: 4.5, fillOpacity: 0.8, tip: true,
+                channels: { backend: "backend", device: "device", precision: "precision" } })] });
+  },
 };
 
+const VIDEO_MODES = { frame: "One frame at a time", w4: "Rolling, 4 frames", w16: "Rolling, 16 frames", b16: "Buffered, 16 frames" };
 const COMPONENTS = { patch: "Patch embedding", within: "Within-frame encoder blocks", cross: "Cross-frame encoder blocks",
   reassemble: "Decoder: reassemble", decoder: "Decoder: fusion", head: "Depth head", all: "Everything" };
 const FAMILIES = ["Core ML linear", "Core ML palettized", "Core ML palettized, groups of 16", "MLX affine, groups of 64", "MLX affine, groups of 32"];

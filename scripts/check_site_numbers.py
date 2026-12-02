@@ -33,6 +33,7 @@ ALLOW = [
     r"iBims-1", r"\bDINOv3\b", r"\bM4 Pro\b", r"\b24 GB\b", r"\bNovember 2026\b",
     r"\b640x480\b", r"δ1", r"δ<1\.01",
     r"within 25% of the truth", r"upper 95% bound", r"95% confidence",
+    r"\b(?:4|16) frames\b", r"cave_2", r"sleeping_1",  # window lengths named as methods; scene names
     r"Depth Pro 2\b", r"\bmore than 5%", r"\b[Rr]ound [12]\b", r"\bsection [1-9]\b",  # names, a stated threshold, cross-references
 ]
 SKIP_TAGS = {"table", "pre", "code", "svg", "script", "style", "footer", "details"}
