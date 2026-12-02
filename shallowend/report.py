@@ -212,6 +212,7 @@ def main() -> None:
         write_csv("phase5_h_repair_pairs", compression_rows("phase5-h-repair", spread_full))
         write_csv("phase5_h_repair", eval_rows("phase5-h-repair"))
         write_csv("phase5_h_repair_bench", bench_rows("phase5-h-repair-bench"))
+        write_csv("phase5_h_final_bench", bench_rows("phase5-h-final-bench"))
     write_csv("phase4_video", video_rows())
     write_csv("phase4_modes", video_modes())
 
