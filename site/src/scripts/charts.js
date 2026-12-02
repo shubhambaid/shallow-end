@@ -17,12 +17,12 @@ const S = site.summary ?? {};
 const PATHS = ["PyTorch GPU FP32", "PyTorch GPU bf16", "Core ML GPU", "Core ML Neural Engine", "Core ML CPU"];
 const pathOf = (r) => r.backend === "torch"
   ? `PyTorch ${r.device === "cpu" ? "CPU" : "GPU"} ${r.precision === "fp32" ? "FP32" : r.precision}`
-  : r.backend === "mlx" ? (r.precision === "fp32" ? "MLX FP32" : "MLX fp16 or bf16")
+  : r.backend === "mlx" ? (r.precision === "fp32" ? "MLX FP32" : "MLX fp16")
   : ({ gpu: "Core ML GPU", ane: "Core ML Neural Engine", cpu: "Core ML CPU", all: "Core ML all units" })[r.compute_units] ?? r.compute_units;
 const pathColor = (domain) => ({ domain, legend: true,
   range: domain.map((p) => ({ "PyTorch GPU FP32": css("--text"), "PyTorch GPU bf16": css("--series-4"), "Core ML GPU": css("--series-1"),
     "Core ML Neural Engine": css("--series-3"), "Core ML CPU": css("--series-2"), "PyTorch CPU FP32": css("--text-2"),
-    "Core ML all units": css("--accent"), "MLX FP32": css("--series-5"), "MLX fp16 or bf16": css("--series-5") })[p]) });
+    "Core ML all units": css("--accent"), "MLX FP32": css("--series-5"), "MLX fp16": css("--series-5") })[p]) });
 const DS_NAME = { ibims: "iBims-1 (indoor, 100 images)", kitti: "KITTI (outdoor, 200 frames)", sintel: "Sintel (synthetic, 1064 frames)" };
 const sizeLabel = (s) => (s === "H" ? "H+" : s);
 
@@ -51,13 +51,13 @@ const renderers = {
   },
   latency(el) {
     // "all" units is left to the table: it sits next to the Neural Engine and needs a sixth colour.
-    // MLX: only its reduced-precision base (fp16, bf16 where fp16 overflows), the variant that competes on speed.
-    const all = S.phase1_bench ?? [];
-    const mlxBase = (r) => r.precision === (all.some((x) => x.backend === "mlx" && x.size === r.size && x.precision === "fp16") ? "fp16" : "bf16");
+    // MLX: only its reduced-precision base (fp16; fp16s where plain fp16 overflows), the variant that competes on speed.
+    const all = [...(S.phase1_bench ?? []), ...(S.phase3_bench ?? []).filter((r) => r.backend === "mlx" && !r.recipe)];
+    const mlxBase = (r) => r.precision === ["fp16", "fp16s", "bf16"].find((p) => all.some((x) => x.backend === "mlx" && x.size === r.size && x.precision === p));
     const rows = all.filter((r) => r.hw === "480x640" && r.median_ms > 0 && r.compute_units !== "all" && (r.backend !== "mlx" || mlxBase(r)))
       .map((r) => ({ ...r, path: pathOf(r), sz: sizeLabel(r.size) }));
     if (!rows.length) return null;
-    const paths = [...PATHS, "PyTorch CPU FP32", "MLX fp16 or bf16"].filter((p) => rows.some((r) => r.path === p));
+    const paths = [...PATHS, "PyTorch CPU FP32", "MLX fp16"].filter((p) => rows.some((r) => r.path === p));
     return Plot.plot({ ...base(el, 0.45), marginLeft: 40,
       x: { type: "log", label: "median latency per 640x480 frame, ms (log, lower is better)", grid: true },
       y: { label: null, domain: ["S", "B", "L", "H+"].filter((s) => rows.some((r) => r.sz === s)) },
