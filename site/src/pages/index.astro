@@ -347,7 +347,7 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
 <body>
 <header class="topbar">
   <a class="brand" href="https://alethic-labs.com/">Alethic Labs</a>
-  <nav><a href="#tldr">TL;DR</a><a href="#floor">Floor</a><a href="#quantization">Compression</a><a href="#reproduce">Reproduce</a><a href={repo}>Code</a></nav>
+  <nav><a href="#tldr">TL;DR</a><a href="#floor">Floor</a><a href="#quantization">Compression</a><a href="#video">Video</a><a href="#models">Models</a><a href="#reproduce">Reproduce</a><a href={repo}>Code</a></nav>
   <button class="theme-toggle" id="theme-toggle" aria-label="Toggle light or dark theme">theme</button>
 </header>
 <main>
@@ -477,7 +477,28 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
     </>
   )}
 
-  <h2><span class="num">7</span>Limitations</h2>
+  {P.release && P.repair && (
+    <>
+      <h2 id="models"><span class="num">7</span>Released models</h2>
+      <p>Two compressed models are on Hugging Face, for non-commercial scientific research only, under Apple's model license.</p>
+      <ul>
+        <li set:html={`<a href="${HF}shallowend-dp2-h-mlx-w8g64">H+ MLX w8g64</a>: ${["ibims", "kitti"].map((d) => `${v1(C(fixPairs.find((r) => r.dataset === d), "absrel_inv"), "pct2")} off FP32 on ${DS[d]}`).join(", ")}, within the spread on both;
+          ${ms(bF)} per frame on M4 Pro. Check the output with <code>mx.isfinite</code>. Video needs the <a href="https://github.com/Neywa-Labs/mlx-vlm/pull/2864">proposed mlx-vlm fix</a>.`} />
+        <li set:html={`<a href="${HF}shallowend-dp2-l-coreml-lin8">L Core ML lin8</a>: ${pair2(confOf("L", "coreml", "lin8:all"))} off FP32, within the spread on the first and indistinguishable from it on the second;
+          ${ms(bL)} per frame on M4 Pro on the GPU. Do not run it on the Neural Engine.`} />
+      </ul>
+      <h3 id="changelog">H+ changelog</h3>
+      <ul>
+        <li set:html={`<strong>2026-12-03: weights replaced.</strong> FP32 for the last encoder block, the reassemble stage that reads it, and the decoder. ${v1(J(fix, ["totals", "frames"]), "int")} Sintel frames checked as single images
+          and in both video modes: none has a non-finite pixel. The old weights stay in the repository's history.`} />
+        <li set:html={`<strong>2026-12-02: problem found, card corrected.</strong> The first weights returned NaN or inf on ${v1(J(chk, ["summary", "as_released", "frames_affected"]), "int")} of ${v1(J(chk, ["summary", "as_released", "frames"]), "int")} sampled
+          Sintel frames, single images included. The first card had said single images were not affected.`} />
+        <li><strong>2026-12-01: first release.</strong></li>
+      </ul>
+    </>
+  )}
+
+  <h2><span class="num">8</span>Limitations</h2>
   <ul>
     <li>One machine, a Mac mini with an M4 Pro and 24 GB. Other chips are untested: speeds will differ, and fidelity may too, since section 4 shows
       that it depends on the compute unit's kernels.</li>
@@ -487,7 +508,7 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
     <li>Weight compression only, with no retraining or calibration-aware fine-tuning.</li>
   </ul>
 
-  <h2 id="reproduce"><span class="num">8</span>Reproduce it</h2>
+  <h2 id="reproduce"><span class="num">9</span>Reproduce it</h2>
   <pre><code>git clone {repo} && cd shallow-end
 uv sync --frozen --extra mac            # Apple Silicon Mac
 python scripts/download_models.py       # pinned weights, sha256 recorded
