@@ -312,7 +312,7 @@ def main() -> None:
     cards = {"shallowend-dp2-h-mlx-w8g64": card_h(),
              "shallowend-dp2-l-coreml-lin8": card_coreml("L", "shallowend-dp2-l-coreml-lin8")}
     for name, text in cards.items():
-        if "—" in text:
+        if chr(0x2014) in text:
             raise SystemExit(f"{name}: em dash in card")
         (out / name).mkdir(parents=True, exist_ok=True)
         (out / name / "README.md").write_text(text)
