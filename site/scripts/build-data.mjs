@@ -53,6 +53,7 @@ const site = {
   mlxValidate: jsonDir("phase2-mlx", (f) => f.startsWith("validate_")),
   // One compressed package run on each compute unit (shallowend.diag_units); the per-run files are left out.
   diagUnits: jsonDir("diag-units", (f) => !f.includes("-floor__")),
+  repairCheck: readJson("release/candidate-h-mlx-w8g64-fp16l32-sintel-every-frame.json"),
   releaseCheck: readJson("release/shallowend-dp2-h-mlx-w8g64-sintel-single.json"),
   clips: Object.fromEntries(Object.entries(clips).filter(([k]) => k !== "__f").map(([k, v]) => [k, { page: v.page, license: v.license,
     artist: (v.artist_html ?? "").replace(/<[^>]+>/g, "").trim(), role: v.role }])),

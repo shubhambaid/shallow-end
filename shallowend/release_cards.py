@@ -39,8 +39,8 @@ ms = lambda v: f"{float(v):.0f} ms"  # noqa: E731
 gib = lambda v: f"{int(float(v)) / 2**30:.2f} GiB"  # noqa: E731
 
 
-def fidelity_table(size: str, backend: str, recipe: str, **kw) -> str:
-    pairs = rows("phase3_confirm_pairs")
+def fidelity_table(size: str, backend: str, recipe: str, source: str = "phase3_confirm_pairs", **kw) -> str:
+    pairs = rows(source)
     lines = ["| Test set | Images | Mean difference from FP32 | Upper 95% bound | Deployment spread | Verdict |",
              "| --- | --- | --- | --- | --- | --- |"]
     for ds, name in (("ibims", "iBims-1 (indoor)"), ("kitti", "KITTI Eigen (outdoor)")):
@@ -50,8 +50,9 @@ def fidelity_table(size: str, backend: str, recipe: str, **kw) -> str:
     return "\n".join(lines)
 
 
-def accuracy_table(size: str, variant: dict, base: dict | None, base_name: str) -> str:
+def accuracy_table(size: str, variant: dict, base: dict | None, base_name: str, source: str = "phase3_confirm") -> str:
     conf, ev = rows("phase3_confirm"), rows("phase1_eval")
+    var = rows(source)
     lines = ["| Test set | Model | delta1 | AbsRel |", "| --- | --- | --- | --- |"]
     for ds, name in (("ibims", "iBims-1"), ("kitti", "KITTI")):
         ref = one(ev, size=size, dataset=ds, backend="torch", device="mps", precision="fp32", compute_units="", recipe="")
@@ -59,41 +60,48 @@ def accuracy_table(size: str, variant: dict, base: dict | None, base_name: str) 
         if base is not None:
             b = one(conf, size=size, dataset=ds, **base)
             lines.append(f"| {name} | {base_name} | {float(b['gt_focal.delta1']):.4f} | {float(b['gt_focal.abs_rel']):.4f} |")
-        v = one(conf, size=size, dataset=ds, **variant)
+        v = one(var, size=size, dataset=ds, **variant)
         lines.append(f"| {name} | **this model** | {float(v['gt_focal.delta1']):.4f} | {float(v['gt_focal.abs_rel']):.4f} |")
     return "\n".join(lines)
 
 
-def only_recipe(size: str, backend: str, recipe: str) -> str:
-    """How this recipe ranks among the recipes of its size checked on the full test sets."""
-    pairs = [r for r in rows("phase3_confirm_pairs") if r["size"] == size]
-    recipes = {(r["backend"], r["recipe"]) for r in pairs}
-    both = {k for k in recipes if all(r["verdict_fidelity"] == "within deployment spread"
-                                      for r in pairs if (r["backend"], r["recipe"]) == k)}
-    if both != {(backend, recipe)}:
-        raise SystemExit(f"{size}: recipes within on both test sets are {sorted(both)}, not only {(backend, recipe)}")
-    return (f"Of the {len(recipes)} {SIZE_NAME[size]} recipes the Shallow End study checked on the full test sets "
-            f"(Core ML and MLX, 4 to 8 bits), it is the only one within the deployment spread on both.")
+HUB = "https://huggingface.co/shubhambaid/shallowend-dp2-h-mlx-w8g64"
+FIRST_WEIGHTS = "332ed379f7452076e7a84cc556104a87c730c9c8"  # Hub commit of the first release (float16, 2026-12-01)
+NEW = "candidate-h-mlx-w8g64-fp16l32"  # how results/release names the replacement
 
 
-def overflow_warning(size: str, name: str) -> str:
-    """The float16 overflow found after release, from the single-image check and the Phase 4 video results."""
-    chk = json.loads((RESULTS / "release" / f"{name}-sintel-single.json").read_text())
-    s, f = chk["summary"]["as_released"], chk["summary"]["decoder_fp32"]
-    vid = [r for r in rows("phase4_video") if r["variant"].startswith(f"mlx-{size}-") and r["source"].startswith("sintel")]
+def h_changelog() -> str:
+    """Dated changelog of the H+ repo. Refuses to build unless the replacement is finite and within the spread."""
+    old = json.loads((RESULTS / "release" / "shallowend-dp2-h-mlx-w8g64-sintel-single.json").read_text())
+    o = old["summary"]["as_released"]
+    new = json.loads((RESULTS / "release" / f"{NEW}-sintel-every-frame.json").read_text())
+    tot = new["totals"]
+    pairs = [r for r in rows("phase5_h_repair_pairs") if r["precision"] == "fp16l32"]
+    if new["n_scenes"] != 12 or tot["single"] or tot["rolling4"] or tot["buffered16"] or len(pairs) != 2 \
+            or any(r["verdict_fidelity"] != "within deployment spread" for r in pairs):
+        raise SystemExit("H+ replacement: not finite on every frame or not within the spread; no card")
+    vid = [r for r in rows("phase4_video") if r["variant"].startswith("mlx-H-") and r["source"].startswith("sintel")]
     v_all, v_bad = {r["source"] for r in vid}, {r["source"] for r in vid if r["status"] != "ok"}
-    ok_sets = [r for r in rows("phase3_confirm") if r["size"] == size and r["backend"] == "mlx"]
-    n_test = sum(int(r["n"]) for r in ok_sets if r["recipe"] == "")
-    return (f"> **Known problem, not yet fixed: float16 overflow on some inputs.** On {s['scenes_affected']} of the "
-            f"{chk['n_scenes']} Sintel scenes checked (synthetic frames, 436 x 1024), this checkpoint returns NaN or inf "
-            f"for part of the image, for single images too: {s['frames_affected']} of {s['frames']} sampled frames, up to "
-            f"{100 * s['max_fraction']:.0f}% of the pixels. In video, {len(v_bad)} of {len(v_all)} scenes are affected. "
-            f"On the study's test sets (iBims-1 and KITTI, {n_test} images) every output was finite, which is why the "
-            f"full-test-set check did not catch it. Casting the decoder to float32 after loading "
-            f"(`model.decoder.set_dtype(mx.float32)`) leaves {f['scenes_affected']} scene ({f['frames_affected']} frames) "
-            f"affected; the rest of the overflow happens earlier in the network. Check `mx.isfinite` on the output, and "
-            f"use Apple's float32 weights where it fails. In the study's video runs only H+ in MLX float16 shows this: S, B and L, and "
-            f"every PyTorch and Core ML path, stayed finite on all scenes.")
+    return f"""## Changelog
+
+**2026-12-03: weights replaced.**
+
+- *What was wrong:* the first weights returned NaN or inf for part of the image on some inputs. Every fifth frame of
+  {old['n_scenes']} Sintel scenes as single images: {o['frames_affected']} of {o['frames']} frames, on {o['scenes_affected']} scenes, up to
+  {100 * o['max_fraction']:.0f}% of the pixels. In video, {len(v_bad)} of {len(v_all)} scenes. The iBims-1 and KITTI test images were all
+  finite, so the check before release did not catch it. The first card also said that single images were not affected,
+  which was wrong.
+- *When found:* 2026-12-02 (IST), the day after the release, when the study's Sintel video runs finished.
+- *Cause:* two float16 overflows. The output of the last encoder block passes float16's maximum (65504) on some inputs,
+  and MLX's Winograd convolution on the GPU overflows inside the decoder although its inputs and outputs are in range.
+- *What changed:* the last encoder block, the reassemble stage that reads it and the decoder are now float32. The rest
+  stays float16 and the encoder keeps the same 8-bit recipe. Every frame of the same {new['n_scenes']} scenes ({tot['frames']} frames): 0 with a
+  non-finite pixel, as single images and in both video modes (video with the fix of mlx-vlm PR #2864, see below).
+- *Old weights:* still in this repository's history, at revision [`{FIRST_WEIGHTS[:7]}`]({HUB}/tree/{FIRST_WEIGHTS}). Do not use them.
+
+**2026-12-02: card corrected** to describe the problem, before the fix was known.
+
+**2026-12-01: first release.**"""
 
 
 def header(size: str, fmt_tag: str, base_model: str) -> str:
@@ -138,71 +146,88 @@ Study, method and all results: {SITE}. Code and per-image results: {REPO}.
 """
 
 
-def card_mlx(size: str, recipe: str, precision: str, name: str) -> str:
-    rel = json.loads((RESULTS / "release" / f"{name}.json").read_text())
-    bench1, bench3 = rows("phase1_bench"), rows("phase3_bench")
-    b_base = one(bench1, size=size, hw="480x640", backend="mlx", device="gpu", precision=precision, compute_units="", recipe="")
-    b_var = one(bench3, size=size, hw="480x640", backend="mlx", device="gpu", precision=precision, compute_units="", recipe=recipe)
-    group = rel["config"]["quantization"]["group_size"]
-    bits = rel["config"]["quantization"]["bits"]
+def card_h() -> str:
+    size, recipe, name = "H", "w8g64:enc", "shallowend-dp2-h-mlx-w8g64"
+    rel = json.loads((RESULTS / "release" / f"{NEW}.json").read_text())
+    if rel["reload_parameters_mismatched"] or not all(rel["reload_outputs_bitwise_equal"]):
+        raise SystemExit("H+ replacement: reload check failed; no card")
+    fb = rows("phase5_h_final_bench")
+    b_new, b_old = one(fb, size=size, precision="fp16l32", recipe=recipe), one(fb, size=size, precision="fp16", recipe=recipe)
+    b_base = one(rows("phase1_bench"), size=size, hw="480x640", backend="mlx", device="gpu", precision="fp16", compute_units="", recipe="")
+    group, bits = rel["config"]["quantization"]["group_size"], rel["config"]["quantization"]["bits"]
     st = rel["files"]["model.safetensors"]
-    return header(size, "mlx", f"apple/DepthPro2-{size}") + f"""
-# Depth Pro 2 {SIZE_NAME[size]}, MLX, {bits}-bit encoder (groups of {group})
+    n_test = sum(int(r["n"]) for r in rows("phase5_h_repair_pairs") if r["precision"] == "fp16l32")
+    tot = json.loads((RESULTS / "release" / f"{NEW}-sintel-every-frame.json").read_text())["totals"]
+    return header(size, "mlx", "apple/DepthPro2-H") + f"""
+# Depth Pro 2 H+, MLX, {bits}-bit encoder (groups of {group})
+
+{h_changelog()}
+
+## What this is
 
 Unofficial; derived from Apple's Depth Pro 2; not endorsed by Apple. For non-commercial scientific research only.
 
-{overflow_warning(size, name)}
+Apple's Depth Pro 2 H+ for [mlx-vlm](https://github.com/Neywa-Labs/mlx-vlm) on Apple Silicon, with every linear layer of
+the encoder's transformer blocks quantized to {bits} bits ({rel['quantized_layers']} layers, affine, groups of {group}). The rest is float16,
+except float32 where float16 overflows (see Modifications). Its output is within the deployment spread on both of the
+study's full test sets.
 
-Apple's Depth Pro 2 {SIZE_NAME[size]} for [mlx-vlm](https://github.com/Neywa-Labs/mlx-vlm) on Apple Silicon, with
-every linear layer of the encoder's transformer blocks quantized to {bits} bits ({rel['quantized_layers']} layers,
-affine, groups of {group}) and the rest at float16. {only_recipe(size, "mlx", recipe)}
+> **Check the output for non-finite values.** "Finite" is tested, not proven: {n_test} test images and {tot['frames']} Sintel frames.
+> Use `mx.isfinite(result["inverse_depth"]).all()`, on the inverse depth: depth itself is infinite where the inverse
+> depth is zero, such as sky. Where it fails, use Apple's float32 weights.
 
 ## Use
 
 ```python
+import mlx.core as mx
 from mlx_vlm import load
 from mlx_vlm.models.depth_pro_2.generate import DepthPro2Predictor, read_image
 
 model, processor = load("shubhambaid/{name}")
 predictor = DepthPro2Predictor(model, processor)
 result = predictor.infer(read_image("image.jpg"))
+assert mx.isfinite(result["inverse_depth"]).all()
 depth_m = result["depth"]
 ```
 
-The weights are already float16 and quantized: do not call `model.to_float16()` on top.
+Do not call `model.to_float16()` or `set_dtype` on it: that would undo the float32 parts.
 
-**Video.** In released mlx-vlm, float16 video averages the frames' prefix tokens in float16, and for
-{SIZE_NAME[size]} that sum overflows (already over 4 frames), so every output is NaN; the fix is
-[mlx-vlm PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864). The overflow described above also affects video.
+**Video needs mlx-vlm PR #2864.** Released mlx-vlm averages the frames' prefix tokens in float16 before each cross-frame
+block, and for H+ that sum overflows. This is in the library's code, so the weights cannot fix it. The fix (average in
+float32) is [PR #2864](https://github.com/Neywa-Labs/mlx-vlm/pull/2864); the video checks above were run with it.
 
 ## Results
 
 Fidelity to Apple's PyTorch model at FP32, full test sets:
 
-{fidelity_table(size, "mlx", recipe, precision=precision)}
+{fidelity_table(size, "mlx", recipe, source="phase5_h_repair_pairs", precision="fp16l32")}
 
 Accuracy against ground truth:
 
-{accuracy_table(size, {"backend": "mlx", "precision": precision, "recipe": recipe}, {"backend": "mlx", "precision": precision, "recipe": ""}, "the same port, float16, unquantized")}
+{accuracy_table(size, {"backend": "mlx", "precision": "fp16l32", "recipe": recipe}, {"backend": "mlx", "precision": "fp16", "recipe": ""}, "the same port, float16, unquantized", source="phase5_h_repair")}
 
-Size and speed (one 640x480 frame, Mac mini M4 Pro, 24 GB, MLX on the GPU): the weights take
-{gib(b_var['mlx_weight_bytes'])}, against {gib(b_base['mlx_weight_bytes'])} unquantized. Median latency
-{ms(b_var['median_ms'])}, against {ms(b_base['median_ms'])} for the unquantized float16 port, and the peak process
-memory in the same benchmark was not lower ({gib(b_var['peak_footprint_bytes'])} against
-{gib(b_base['peak_footprint_bytes'])}). What 8 bits buys here is a smaller download and smaller weights, not speed.
+Speed and size (one 640x480 frame, Mac mini M4 Pro, 24 GB, MLX on the GPU). Timed back to back in one session:
+
+| | Median latency | p90 | Weights | Peak process memory |
+| --- | --- | --- | --- | --- |
+| **these weights** | {float(b_new['median_ms']):.1f} ms | {float(b_new['p90_ms']):.1f} ms | {gib(b_new['mlx_weight_bytes'])} | {gib(b_new['peak_footprint_bytes'])} |
+| first release (replaced) | {float(b_old['median_ms']):.1f} ms | {float(b_old['p90_ms']):.1f} ms | {gib(b_old['mlx_weight_bytes'])} | {gib(b_old['peak_footprint_bytes'])} |
+
+The unquantized float16 port took {ms(b_base['median_ms'])} with {gib(b_base['mlx_weight_bytes'])} of weights in an earlier session. What 8 bits buys
+here is a smaller download, not speed.
 
 ## Modifications from Apple's release
 
-- Converted from Apple's PyTorch checkpoint (`apple/DepthPro2-{size}`) and focal estimator (`apple/DepthPro2-focal`)
-  to the mlx-vlm Depth Pro 2 port, in the layout of the converted mlx-vlm checkpoints (focal estimator bundled).
-- Encoder, reassemble, decoder and the focal estimator's trunk cast to float16; the inverse-depth head and the focal
-  head kept at float32.
-- Every `Linear` in the encoder's transformer blocks quantized with `mlx.nn.quantize` ({bits} bits, group size
-  {group}, affine). Nothing else is quantized.
+- Converted from Apple's PyTorch checkpoint (`apple/DepthPro2-H`) and focal estimator (`apple/DepthPro2-focal`) to the
+  mlx-vlm Depth Pro 2 port, in the layout of the converted mlx-vlm checkpoints (focal estimator bundled).
+- Encoder, reassemble stages and the focal estimator's trunk cast to float16, except the last encoder block and the
+  last reassemble stage, which are float32. The decoder, the inverse-depth head and the focal head are float32.
+- Every `Linear` in the encoder's transformer blocks quantized with `mlx.nn.quantize` ({bits} bits, group size {group}, affine).
+  Nothing else is quantized.
 - No retraining, no change to the architecture.
 
-Reloading this folder with stock `mlx_vlm.load` gives parameters and outputs bitwise identical to the model the
-study evaluated (checked on {len(rel['check_items'])} iBims-1 images). `model.safetensors` SHA-256: `{st['sha256']}`.
+Reloading this folder with stock `mlx_vlm.load` gives parameters and outputs bitwise identical to the model the study
+evaluated (checked on {len(rel['check_items'])} iBims-1 images). `model.safetensors` SHA-256: `{st['sha256']}`.
 
 """ + common_footer(size)
 
@@ -284,7 +309,7 @@ packages the study evaluated.
 
 def main() -> None:
     out = Path(sys.argv[1])
-    cards = {"shallowend-dp2-h-mlx-w8g64": card_mlx("H", "w8g64:enc", "fp16", "shallowend-dp2-h-mlx-w8g64"),
+    cards = {"shallowend-dp2-h-mlx-w8g64": card_h(),
              "shallowend-dp2-l-coreml-lin8": card_coreml("L", "shallowend-dp2-l-coreml-lin8")}
     for name, text in cards.items():
         if "—" in text:

@@ -156,7 +156,13 @@ const vBad = vs.filter((r) => r.n_nonfinite > 0);
 const vRuns = S.phase4_video ?? [];
 const vCols = [["kind", "Source"], ["size", "Size"], ["backend", "Backend"], ["device", "Device"], ["precision", "Precision"], ["mode", "Mode"],
   ["n_sources", "Sources"], ["n_nonfinite", "Non-finite"], ["jitter", "Jitter", 4], ["flow_warped_log_change", "Flow-warped change", 4], ["fidelity_to_ref", "AbsRel_inv to ref", 4]];
-const chk = site.releaseCheck;
+const chk = site.releaseCheck, fix = site.repairCheck;
+// The H+ MLX weights replaced on 2026-12-03: FP32 at the overflow points. Timed back to back with the first release.
+const fixPairs = (S.phase5_h_repair_pairs ?? []).filter((r) => r.precision === "fp16l32");
+const fixBench = (p) => (S.phase5_h_final_bench ?? []).find((r) => r.precision === p);
+const fixOk = fix && fix.totals.single + fix.totals.rolling4 + fix.totals.buffered16 === 0 && fixPairs.length === 2 && fixPairs.every(within);
+const repCols = [["dataset", "Data"], ["precision", "Candidate"], ["n", "n"], ["absrel_inv", "AbsRel_inv", 5], ["absrel_inv_hi", "upper 95%", 5],
+  ["deployment_spread_absrel_inv", "Spread", 5], ["verdict_fidelity", "Verdict"]];
 const HF = "https://huggingface.co/shubhambaid/";
 
 // ---- Status -------------------------------------------------------------------------------------------------------
@@ -214,8 +220,9 @@ if (sensSizes.length) tldr.push(`<strong>The encoder's within-frame blocks are w
 if (vs.length) tldr.push(`<strong>Video steadiness comes from the temporal window, not the backend.</strong> Against one frame at a time, a rolling window of 4 frames cuts
   jitter on Sintel by ${vCut("w4", "min")} to ${vCut("w4", "max")} depending on size, and buffered windows of 16 frames by ${vCut("b16", "min")} to ${vCut("b16", "max")}. In the same mode,
   every path with complete results is within ${n("max", vGap.map((r) => C(r, "jitter_vs_torch")), "pct1")} of PyTorch.`);
-if (chk && vBad.length) tldr.push(`<strong>H+ in MLX at FP16 is not reliable.</strong> It returned NaN or inf on ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")}
-  Sintel scenes in video, and in single images on ${v1(J(chk, ["summary", "as_released", "scenes_affected"]), "int")} of ${v1(J(chk, ["n_scenes"]), "int")}, although every iBims-1 and KITTI output was finite.`);
+if (chk && vBad.length && fixOk) tldr.push(`<strong>H+ in MLX at plain FP16 overflows, and a few FP32 layers fix it.</strong> Plain FP16 returned NaN or inf on ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")}
+  Sintel scenes in video, and the first released weights did on single images from ${v1(J(chk, ["summary", "as_released", "scenes_affected"]), "int")} of ${v1(J(chk, ["n_scenes"]), "int")}. With FP32 only at the overflow points, none of the ${v1(J(fix, ["totals", "frames"]), "int")} frames
+  of those scenes fails. The released weights were replaced.`);
 const tldrNote = "All experiments have run. Corrections are recorded in the lab notebook.";
 
 // ---- Section prose ----------------------------------------------------------------------------------------------------
@@ -272,20 +279,23 @@ P.confirm = confG.length ? `<strong>On the full test sets, ${n("count", confStri
   recipes on ${confN.ibims} iBims-1 and ${confN.kitti} KITTI images, against the spread measured on those same images. ${confStrict.map((g) => `${confName(g)}: ${pair2(g)} off FP32`).join("; ")}.
   ${andList(confReach.map(confName))} are within it on one dataset and indistinguishable from it on the other. ${["S", "B"].map((z) => confOf(z, "mlx", "w8g32:enc")).filter(Boolean).map((g) => `${confName(g)} (${pair2(g)})`).join(" and ")}
   reached the spread in the screening but are outside it on iBims-1 here.` : "";
-const bH = b3("H", "mlx", "w8g64:enc"), bHr = bench.find((r) => r.size === "H" && r.backend === "mlx" && r.precision === "fp16");
+const bHr = bench.find((r) => r.size === "H" && r.backend === "mlx" && r.precision === "fp16");
 const bL = b3("L", "coreml", "lin8:all", "gpu"), bLr = bench.find((r) => r.size === "L" && r.compute_units === "gpu");
-P.release = bH && bHr && bL && bLr ? `<strong>On M4 Pro, smaller but not faster.</strong> The two released models run slower there than their uncompressed versions: <a href="${HF}shallowend-dp2-h-mlx-w8g64">H+ MLX w8g64</a>
-  takes ${ms(bH)} per frame against ${ms(bHr)}, and <a href="${HF}shallowend-dp2-l-coreml-lin8">L Core ML lin8</a> takes ${ms(bL)} on the GPU against ${ms(bLr)}. Run the Core ML one on the GPU only, and
-  check the MLX one's output for NaN (see the video section).` : "";
+const bF = fixBench("fp16l32"), bO = fixBench("fp16");
+P.release = bF && bO && bHr && bL && bLr && fixOk ? `<strong>On M4 Pro, smaller but not faster.</strong> The two released models run slower there than their uncompressed versions: <a href="${HF}shallowend-dp2-h-mlx-w8g64">H+ MLX w8g64</a>
+  takes ${ms(bF)} per frame against ${ms(bHr)} (uncompressed, an earlier session), and <a href="${HF}shallowend-dp2-l-coreml-lin8">L Core ML lin8</a> takes ${ms(bL)} on the GPU against ${ms(bLr)}. Run the Core ML one on the GPU only.
+  The H+ weights were replaced after release (see the video section); the new ones are ${["ibims", "kitti"].map((d) => `${v1(C(fixPairs.find((r) => r.dataset === d), "absrel_inv"), "pct2")} off FP32 on ${DS[d]}`).join(" and ")}, within the spread on both.` : "";
 P.video = vs.length ? `<strong>More frames of context, less jitter.</strong> Median jitter on the ${v1(C(vT("S", "frame"), "n_sources"), "int")} Sintel scenes every size ran, PyTorch FP32, one frame at a time, then a rolling
   window of 4 frames, then buffered windows of 16 frames: ${SIZES.map((z) => `${sz(z)} ${["frame", "w4", "b16"].map((m) => v1(C(vT(z, m), "jitter"), "f3")).join(", ")}`).join("; ")}.` : "";
 P.videoPaths = vGap.length ? `<strong>The backend hardly matters.</strong> In the same mode, the largest gap in median jitter between PyTorch FP32 and any bf16, Core ML or MLX path with complete results is
   ${n("max", vGap.map((r) => C(r, "jitter_vs_torch")), "pct1")}.` : "";
-P.videoNan = vBad.length && chk ? `<strong>FP16 in MLX overflows in two places.</strong> First, mlx-vlm averages each frame's prefix tokens in FP16, and over a window of 16 frames that sum overflows for B and
-  larger; all MLX runs here take that average in FP32 (the fix is <a href="https://github.com/Neywa-Labs/mlx-vlm/pull/2864">proposed upstream</a>). Second, even with that fix, H+ returned NaN or inf on
-  ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")} Sintel scenes. It happens on single images too: the released 8-bit H+ model fails on ${v1(J(chk, ["summary", "as_released", "frames_affected"]), "int")} of
-  ${v1(J(chk, ["summary", "as_released", "frames"]), "int")} sampled frames, on up to ${v1(J(chk, ["summary", "as_released", "max_fraction"]), "pct0")} of the pixels. With the decoder in FP32,
-  ${v1(J(chk, ["summary", "decoder_fp32", "frames_affected"]), "int")} frames still fail. No other size and no PyTorch or Core ML video run gave a non-finite output.` : "";
+P.videoNan = vBad.length && chk && fixOk ? `<strong>FP16 in MLX overflows in three places.</strong> First, mlx-vlm averages the frames' prefix tokens in FP16, and over a window of 16 frames that sum overflows for B and
+  larger; all MLX runs here take that average in FP32 (the fix is <a href="https://github.com/Neywa-Labs/mlx-vlm/pull/2864">proposed upstream</a>). The other two hit H+ even with that fix, on ${v1(C(vBad[0], "n_nonfinite"), "int")} of ${v1(C(vBad[0], "n_sources"), "int")}
+  Sintel scenes: the last encoder block's output passes FP16's maximum, and MLX's Winograd convolution on the GPU overflows inside the decoder although its inputs and outputs are in range. No other size and no PyTorch or Core ML video run gave a non-finite output.` : "";
+P.repair = bF && bO && chk && fixOk ? `<strong>The released H+ weights were wrong, and were replaced.</strong> The first release failed on single images too: ${v1(J(chk, ["summary", "as_released", "frames_affected"]), "int")} of
+  ${v1(J(chk, ["summary", "as_released", "frames"]), "int")} sampled Sintel frames, on up to ${v1(J(chk, ["summary", "as_released", "max_fraction"]), "pct0")} of the pixels. The iBims-1 and KITTI images were all finite, so the full-test-set check missed it. The new weights keep FP16 and the same 8-bit
+  encoder, with FP32 for the last encoder block, the reassemble stage that reads it, and the decoder. All ${v1(J(fix, ["totals", "frames"]), "int")} frames of the ${v1(J(fix, ["n_scenes"]), "int")} scenes are finite, as single images and in both video modes. Timed back to back
+  on M4 Pro they take ${ms(bF)} against ${ms(bO)} for the first release. bf16, with or without an FP32 decoder, was also finite but outside the spread on both test sets. H+ video in mlx-vlm still needs the proposed fix.` : "";
 P.p3Bits = best4.length ? `<strong>4 bits is not close at any size.</strong> The best 4-bit recipe per size still moves depth by
   ${best4.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}, the worse of the two datasets.${best6.length ? ` The best 6-bit recipes:
   ${best6.map((x) => `${worst(x.g)} at ${sz(x.z)} (${p3Name(x.g[0])})`).join(", ")}.` : ""}` : "";
@@ -461,6 +471,8 @@ P.sensMix = arch ? `The encoder blocks hold ${n("share", [pbc("B", "within_frame
         <p set:html={P.video} />
         <p set:html={P.videoPaths} />
         {P.videoNan && <p set:html={P.videoNan} />}
+        {P.repair && <p set:html={P.repair} />}
+        {P.repair && <DataTable rows={S.phase5_h_repair_pairs} columns={repCols} label="Show the four replacement candidates" />}
       </div>
     </>
   )}
